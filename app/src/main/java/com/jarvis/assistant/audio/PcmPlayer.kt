@@ -1,0 +1,180 @@
+package com.jarvis.assistant.audio
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Process
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
+
+/**
+ * Streams 24 kHz mono 16-bit PCM audio on an urgent-audio thread with instant barge-in flush.
+ */
+class PcmPlayer(
+    private val onLevel: (Float) -> Unit,
+    private val onPlaybackStateChanged: (Boolean) -> Unit
+) {
+
+    private data class AudioChunk(val generation: Int, val pcm: ByteArray)
+
+    private val generation = AtomicInteger(0)
+    private val queue = LinkedBlockingQueue<AudioChunk>()
+    private val running = AtomicBoolean(false)
+    private val activelyWriting = AtomicBoolean(false)
+    private val lastAudioEndMs = AtomicLong(0L)
+
+    private var track: AudioTrack? = null
+    private var playThread: Thread? = null
+
+    fun start() {
+        if (running.get()) return
+        val minBuf = AudioTrack.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(SAMPLE_RATE / 5)
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        val format = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+
+        val audioTrack = AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(minBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .build()
+
+        audioTrack.play()
+        track = audioTrack
+        running.set(true)
+
+        val thread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            while (running.get()) {
+                val chunk = queue.poll(50, TimeUnit.MILLISECONDS)
+                if (chunk == null) {
+                    if (activelyWriting.getAndSet(false)) {
+                        lastAudioEndMs.set(System.currentTimeMillis())
+                        onLevel(0f)
+                        onPlaybackStateChanged(false)
+                    }
+                    continue
+                }
+                if (chunk.generation != generation.get()) {
+                    continue
+                }
+                if (!activelyWriting.getAndSet(true)) {
+                    onPlaybackStateChanged(true)
+                }
+                onLevel(computeRmsLevel(chunk.pcm))
+                writeChunk(audioTrack, chunk)
+            }
+            onLevel(0f)
+            onPlaybackStateChanged(false)
+        }, "JarvisPcmPlayer")
+        playThread = thread
+        thread.start()
+    }
+
+    fun enqueue(pcmBytes: ByteArray) {
+        if (!running.get() || pcmBytes.isEmpty()) return
+        queue.offer(AudioChunk(generation.get(), pcmBytes))
+    }
+
+    /**
+     * Immediately interrupts playback on barge-in: increments generation, drains queue,
+     * and calls pause() + flush() + play().
+     */
+    fun interrupt() {
+        generation.incrementAndGet()
+        queue.clear()
+        val t = track
+        if (t != null && t.state == AudioTrack.STATE_INITIALIZED) {
+            runCatching {
+                t.pause()
+                t.flush()
+                t.play()
+            }
+        }
+        activelyWriting.set(false)
+        lastAudioEndMs.set(System.currentTimeMillis())
+        onLevel(0f)
+        onPlaybackStateChanged(false)
+    }
+
+    fun isPlaying(): Boolean = activelyWriting.get() || queue.isNotEmpty()
+
+    fun awaitDrain(timeoutMs: Long = 8_000L): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline && running.get()) {
+            if (!isPlaying()) return true
+            Thread.sleep(40)
+        }
+        return !isPlaying()
+    }
+
+    fun stop() {
+        running.set(false)
+        generation.incrementAndGet()
+        queue.clear()
+        runCatching { playThread?.join(500) }
+        playThread = null
+        val t = track
+        track = null
+        if (t != null) {
+            runCatching {
+                t.pause()
+                t.flush()
+                t.stop()
+                t.release()
+            }
+        }
+        activelyWriting.set(false)
+        onLevel(0f)
+        onPlaybackStateChanged(false)
+    }
+
+    private fun writeChunk(audioTrack: AudioTrack, chunk: AudioChunk) {
+        var offset = 0
+        val data = chunk.pcm
+        while (offset < data.size && running.get() && chunk.generation == generation.get()) {
+            val written = audioTrack.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
+            if (written <= 0) break
+            offset += written
+        }
+    }
+
+    private fun computeRmsLevel(pcm: ByteArray): Float {
+        val samples = pcm.size / 2
+        if (samples <= 0) return 0f
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            val norm = sample / 32768.0
+            sumSq += norm * norm
+            i += 2
+        }
+        val rms = sqrt(sumSq / samples).toFloat()
+        return (rms * 3.6f).coerceIn(0f, 1f)
+    }
+
+    companion object {
+        const val SAMPLE_RATE = 24_000
+    }
+}
