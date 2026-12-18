@@ -176,7 +176,7 @@ class FileTools(private val context: Context) {
             y = marginTop
         }
 
-        fun drawWrappedText(text: String, paint: TextPaint, indent: Float = 0f, spaceAfter: Float = 8f) {
+        fun drawWrappedText(text: String, paint: TextPaint, indent: Float, spaceAfter: Float) {
             val availWidth = (contentWidth - indent).toInt().coerceAtLeast(60)
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, availWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
@@ -197,7 +197,7 @@ class FileTools(private val context: Context) {
 
         // Title
         if (title.isNotBlank()) {
-            drawWrappedText(title, titlePaint, spaceAfter = 6f)
+            drawWrappedText(title, titlePaint, 0f, 6f)
             canvas.drawLine(marginX, y, pageWidth - marginX, y, linePaint)
             y += 14f
         }
@@ -214,22 +214,22 @@ class FileTools(private val context: Context) {
                     }
                     trimmed.startsWith("### ") -> {
                         y += 4f
-                        drawWrappedText(trimmed.removePrefix("### ").trim(), h2Paint, spaceAfter = 5f)
+                        drawWrappedText(trimmed.removePrefix("### ").trim(), h2Paint, 0f, 5f)
                     }
                     trimmed.startsWith("## ") -> {
                         y += 6f
-                        drawWrappedText(trimmed.removePrefix("## ").trim(), h2Paint, spaceAfter = 6f)
+                        drawWrappedText(trimmed.removePrefix("## ").trim(), h2Paint, 0f, 6f)
                     }
                     trimmed.startsWith("# ") -> {
                         y += 8f
-                        drawWrappedText(trimmed.removePrefix("# ").trim(), h1Paint, spaceAfter = 7f)
+                        drawWrappedText(trimmed.removePrefix("# ").trim(), h1Paint, 0f, 7f)
                     }
                     trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                         val item = "•  " + trimmed.substring(2).trim()
-                        drawWrappedText(item, bodyPaint, indent = 12f, spaceAfter = 5f)
+                        drawWrappedText(item, bodyPaint, 12f, 5f)
                     }
                     else -> {
-                        drawWrappedText(trimmed, bodyPaint, spaceAfter = 6f)
+                        drawWrappedText(trimmed, bodyPaint, 0f, 6f)
                     }
                 }
             }

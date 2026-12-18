@@ -22,13 +22,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Remove local.properties (use runner Android SDK)
-        run: rm -f local.properties
+      - name: Remove local Android/Termux overrides (use runner Android SDK)
+        run: |
+          rm -f local.properties
+          sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
 
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk
