@@ -259,6 +259,13 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "pause_jarvis",
+                    "Enter quiet standby mode immediately so the user can talk freely with friends or others without Jarvis speaking or taking any actions. Jarvis stays completely silent until the user says 'Hey Jarvis'."
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

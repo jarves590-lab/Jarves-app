@@ -38,6 +38,9 @@ class JarvisController private constructor(context: Context) {
         prefs = prefs,
         onVoiceSwitched = {
             activeSession?.requestVoiceReconnect()
+        },
+        onPauseRequested = {
+            pauseForConversation()
         }
     )
 
@@ -55,6 +58,8 @@ class JarvisController private constructor(context: Context) {
 
     @Volatile
     private var activeSession: LiveVoiceSession? = null
+    @Volatile
+    private var wakeRequiredAfterPause = false
     private var errorClearJob: Job? = null
 
     fun syncWakeWordServiceState() {
@@ -95,6 +100,7 @@ class JarvisController private constructor(context: Context) {
 
     fun toggleManualSession() {
         micExecutor.execute {
+            wakeRequiredAfterPause = false
             val running = activeSession
             if (running != null) {
                 running.stop()
@@ -110,6 +116,17 @@ class JarvisController private constructor(context: Context) {
             }
             wakeWordEngine.stopSync()
             startLiveSessionInternal()
+        }
+    }
+
+    fun pauseForConversation() {
+        wakeRequiredAfterPause = true
+        scope.launch {
+            // Brief grace delay so any short acknowledgement finishes before disconnecting.
+            delay(350L)
+            micExecutor.execute {
+                activeSession?.stop()
+            }
         }
     }
 
@@ -132,6 +149,7 @@ class JarvisController private constructor(context: Context) {
 
     private fun onWakePhraseDetected() {
         micExecutor.execute {
+            wakeRequiredAfterPause = false
             wakeWordEngine.stopSync()
             if (prefs.getApiKey().isNullOrBlank()) {
                 showTransientError("add your api key in settings")
@@ -182,7 +200,8 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
-            if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+            val shouldWakeListen = (prefs.isWakeWordEnabled() || wakeRequiredAfterPause) && hasRecordAudioPermission()
+            if (shouldWakeListen) {
                 JarvisForegroundService.updateNotificationState(appContext, taskRunning = false)
                 wakeWordEngine.start(
                     onWakeDetected = { onWakePhraseDetected() },
