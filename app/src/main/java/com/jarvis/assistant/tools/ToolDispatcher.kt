@@ -168,6 +168,7 @@ class ToolDispatcher(
             "find_file" -> "searching files"
             "export_memory" -> "backing up memory"
             "import_memory" -> "restoring memory"
+            "system_action" -> "system: ${args.str("action")}"
             "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -261,6 +262,7 @@ class ToolDispatcher(
             "find_file" -> directTools.findFiles(args.str("query"))
             "export_memory" -> directTools.exportMemoryBackup(prefs)
             "import_memory" -> directTools.importMemoryBackup(prefs)
+            "system_action" -> handleSystemAction(args.str("action"))
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -362,6 +364,38 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleSystemAction(rawAction: String): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+            ?: return fail("accessibility_disabled", "Enable phone control in Settings.")
+        val actionKey = rawAction.trim().lowercase().replace(" ", "_").replace("-", "_")
+        val globalAction = when (actionKey) {
+            "lock_screen", "lock" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
+            } else {
+                return fail("unsupported_android", "Lock screen requires Android 9 or newer.")
+            }
+            "take_screenshot", "screenshot" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+            } else {
+                return fail("unsupported_android", "Screenshot requires Android 9 or newer.")
+            }
+            "split_screen", "split" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+            "power_dialog", "power_menu", "restart", "shutdown" ->
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
+            "quick_settings" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+            else -> return fail("invalid_action", "Unknown system action: $rawAction")
+        }
+        val ok = svc.performGlobalAction(globalAction)
+        return if (ok) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Performed system action: $actionKey")
+            }
+        } else {
+            fail("system_action_failed", "Could not perform $actionKey on this device.")
         }
     }
 

@@ -147,6 +147,21 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "system_action",
+                    "Perform a native Android system hardware action instantly: lock_screen, take_screenshot (saves real screenshot to Gallery), split_screen, power_dialog, or quick_settings.",
+                    props = mapOf(
+                        "action" to prop(
+                            "string",
+                            "System action to perform",
+                            listOf("lock_screen", "take_screenshot", "split_screen", "power_dialog", "quick_settings")
+                        )
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
                     "tap",
                     "Tap or long-press an element from the latest inspect_screen list.",
                     props = mapOf(
