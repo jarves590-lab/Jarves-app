@@ -703,6 +703,52 @@ class DirectTools(private val context: Context) {
         }
     }
 
+    fun playOnYouTube(query: String): JsonObject {
+        val q = query.trim()
+        if (q.isEmpty()) return fail("invalid_arg", "Search query is required.")
+        val encoded = Uri.encode(q)
+        val url = "https://www.youtube.com/results?search_query=$encoded"
+        val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(ytIntent)
+            ok("Opened YouTube search for '$q'. Now call inspect_screen and tap the top video result if asked to play.")
+        }.getOrElse {
+            openUrl(url)
+        }
+    }
+
+    fun searchWebPage(query: String): JsonObject {
+        val q = query.trim()
+        if (q.isEmpty()) return fail("invalid_arg", "Search query is required.")
+        val url = "https://www.google.com/search?q=${Uri.encode(q)}"
+        return openUrl(url)
+    }
+
+    fun setFocusMode(enabled: Boolean, minutes: Int? = null): JsonObject {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        runCatching {
+            if (enabled) {
+                am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0)
+                am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            } else {
+                am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0)
+                am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+            }
+        }
+        if (enabled && minutes != null && minutes > 0) {
+            setReminder("Focus mode finished! Great work.", minutesFromNow = minutes)
+        }
+        return if (enabled) {
+            val dur = if (minutes != null && minutes > 0) " for $minutes minutes" else ""
+            ok("Focus mode ON$dur. Ring and notification sounds muted.")
+        } else {
+            ok("Focus mode OFF. Ring and notification sounds restored.")
+        }
+    }
+
     private fun resolveContactPhone(query: String): String? {
         val cursor = context.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,

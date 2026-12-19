@@ -162,6 +162,57 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "daily_briefing",
+                    "Gather a complete instant daily briefing: date/time, battery, network, storage, recent notifications, saved [CALL NOTE] summaries, and routine count. Combine with Google Search for weather and top news."
+                )
+            )
+
+            add(
+                decl(
+                    "jarvis_status",
+                    "Run a full self-diagnostic check of Jarvis permissions and settings (API key, Accessibility, Mic, Notification Access, Phone Call permission, Voice Lock, Busy Call Mode, AI model, voice, training notes, routines)."
+                )
+            )
+
+            add(
+                decl(
+                    "play_on_youtube",
+                    "Search directly inside YouTube app for a song or video so it can be played immediately.",
+                    props = mapOf("query" to prop("string", "Song, video, or topic to search on YouTube")),
+                    required = listOf("query")
+                )
+            )
+
+            add(
+                decl(
+                    "search_web_page",
+                    "Open a Google Search webpage in the browser for a query.",
+                    props = mapOf("query" to prop("string", "Search query")),
+                    required = listOf("query")
+                )
+            )
+
+            add(
+                decl(
+                    "focus_mode",
+                    "Turn Focus/Privacy mode ON (mutes ring/notification sounds and optionally sets an end reminder) or OFF.",
+                    props = mapOf(
+                        "enabled" to prop("boolean", "True to enable focus mode, false to disable"),
+                        "minutes" to prop("integer", "Optional duration in minutes")
+                    ),
+                    required = listOf("enabled")
+                )
+            )
+
+            add(
+                decl(
+                    "live_camera_vision",
+                    "Open the back camera so the user can point at an object, book page, math problem, or code, then call see_screen to analyze it."
+                )
+            )
+
+            add(
+                decl(
                     "tap",
                     "Tap or long-press an element from the latest inspect_screen list.",
                     props = mapOf(

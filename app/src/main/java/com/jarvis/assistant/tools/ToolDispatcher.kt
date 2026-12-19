@@ -80,6 +80,8 @@ class ToolDispatcher(
             name == "answer_call" ||
             name == "end_call" ||
             name == "device_status" ||
+            name == "jarvis_status" ||
+            name == "daily_briefing" ||
             (name == "remember_training" && prefs.isBusyCallModeEnabled())
         if (!allowWhenLocked && !isDeviceUnlocked()) {
             return recordAndReturn(
@@ -169,6 +171,12 @@ class ToolDispatcher(
             "export_memory" -> "backing up memory"
             "import_memory" -> "restoring memory"
             "system_action" -> "system: ${args.str("action")}"
+            "daily_briefing" -> "daily briefing"
+            "jarvis_status" -> "running diagnostics"
+            "play_on_youtube" -> "youtube: ${args.str("query")}"
+            "search_web_page" -> "google: ${args.str("query")}"
+            "focus_mode" -> if (args.bool("enabled", false)) "focus mode: on" else "focus mode: off"
+            "live_camera_vision" -> "camera vision"
             "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -263,6 +271,21 @@ class ToolDispatcher(
             "export_memory" -> directTools.exportMemoryBackup(prefs)
             "import_memory" -> directTools.importMemoryBackup(prefs)
             "system_action" -> handleSystemAction(args.str("action"))
+            "daily_briefing" -> handleDailyBriefing()
+            "jarvis_status" -> handleJarvisStatus()
+            "play_on_youtube" -> directTools.playOnYouTube(args.str("query"))
+            "search_web_page" -> directTools.searchWebPage(args.str("query"))
+            "focus_mode" -> directTools.setFocusMode(
+                enabled = args.bool("enabled", false),
+                minutes = if (args.has("minutes") && !args.get("minutes").isJsonNull) args.int("minutes") else null
+            )
+            "live_camera_vision" -> {
+                directTools.openCamera("back")
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", "Camera opened. Wait ~1.5s or call see_screen() when the user points at the object.")
+                }
+            }
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -364,6 +387,62 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleDailyBriefing(): JsonObject {
+        val status = directTools.getDeviceStatus()
+        val timeStr = java.text.SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
+        val notifs = if (com.jarvis.assistant.service.JarvisNotificationService.isEnabled(appContext)) {
+            val items = com.jarvis.assistant.service.JarvisNotificationService.getLatest(5)
+            if (items.isEmpty()) "No recent notifications."
+            else items.joinToString("; ") { "${it.title}: ${it.text}" }
+        } else {
+            "Notification access is off."
+        }
+        val callNotes = prefs.getTrainingNotes()
+            .filter { it.startsWith("[CALL NOTE]", ignoreCase = true) }
+            .takeLast(5)
+        val callSummary = if (callNotes.isEmpty()) "No saved call notes." else callNotes.joinToString("; ")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("time", timeStr)
+            addProperty("device", status.get("message")?.asString.orEmpty())
+            addProperty("notifications", notifs)
+            addProperty("call_notes", callSummary)
+            addProperty("routines_count", prefs.getRoutines().size)
+            addProperty("hint", "Deliver a warm concise briefing in the user's language, and use Google Search to add today's weather/news if helpful.")
+        }
+    }
+
+    private fun handleJarvisStatus(): JsonObject {
+        val pm = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val callPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.ANSWER_PHONE_CALLS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.READ_PHONE_STATE
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val accOn = JarvisAccessibilityService.isEnabled(appContext)
+        val notifOn = com.jarvis.assistant.service.JarvisNotificationService.isEnabled(appContext)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("api_key", if (!prefs.getApiKey().isNullOrBlank()) "set" else "missing")
+            addProperty("accessibility_phone_control", if (accOn) "on" else "off")
+            addProperty("microphone_permission", if (pm) "granted" else "denied")
+            addProperty("notification_access", if (notifOn) "on" else "off")
+            addProperty("phone_call_permission", if (callPerm) "granted" else "not granted")
+            addProperty("voice_lock", if (prefs.isVoiceLockEnabled() && prefs.getVoiceprint() != null) "on" else "off")
+            addProperty("busy_call_mode", if (prefs.isBusyCallModeEnabled()) "on" else "off")
+            addProperty("model", prefs.getModel().removePrefix("models/"))
+            addProperty("voice", prefs.getVoice())
+            addProperty("training_notes", prefs.getTrainingNotes().size)
+            addProperty("routines", prefs.getRoutines().size)
         }
     }
 
