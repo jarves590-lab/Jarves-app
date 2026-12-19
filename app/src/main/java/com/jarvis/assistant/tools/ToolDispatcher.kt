@@ -1,9 +1,11 @@
 package com.jarvis.assistant.tools
 
 import android.content.Context
+import android.graphics.Color
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.service.JarvisAccessibilityService
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -86,6 +88,7 @@ class ToolDispatcher(
         val timeoutSec = if (name == "create_file") FILE_TOOL_TIMEOUT_SECONDS else TOOL_TIMEOUT_SECONDS
         val future = executor.submit(Callable { executeTool(name, args) })
         val result = try {
+            showOverlayForCommand(name, args)
             future.get(timeoutSec, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
             future.cancel(true)
@@ -94,7 +97,52 @@ class ToolDispatcher(
             fail("tool_error", t.message ?: "Tool execution failed.")
         }
 
+        // Show completion pill for file creation or task done.
+        val ok = result.get("ok")?.asBoolean ?: false
+        if (name == "create_file") {
+            val fname = result.get("filename")?.asString.orEmpty()
+            val msg = if (ok && fname.isNotEmpty()) "saved: $fname" else "file failed"
+            showActionPill(msg, if (ok) Color.rgb(105, 240, 174) else Color.rgb(255, 82, 82))
+        } else if (!ok && name != "inspect_screen") {
+            val err = result.get("error")?.asString.orEmpty().ifBlank { "failed" }
+            showActionPill("$name: $err", Color.rgb(255, 82, 82))
+        }
+
         return recordAndReturn(name, result)
+    }
+
+    private fun showOverlayForCommand(name: String, args: JsonObject) {
+        val label = when (name) {
+            "open_app" -> "open: ${args.str("app_name")}"
+            "open_url" -> "open url"
+            "press_key" -> "key: ${args.str("key")}"
+            "wait" -> "waiting..."
+            "create_file" -> "creating ${args.str("format").uppercase()}: ${args.str("filename")}"
+            "media_control" -> "media: ${args.str("action")}"
+            "set_volume" -> {
+                val pct = if (args.has("percent") && !args.get("percent").isJsonNull) "${args.int("percent")}%" else args.str("direction")
+                "volume: $pct"
+            }
+            "set_flashlight" -> if (args.bool("on", false)) "flashlight: on" else "flashlight: off"
+            "set_alarm" -> "alarm: %02d:%02d".format(args.int("hour", 0), args.int("minute", 0))
+            "set_timer" -> "timer: ${args.int("seconds", 0)}s"
+            "call_contact" -> "calling: ${args.str("name")}"
+            "remember_training" -> "training saved"
+            "forget_training" -> "training updated"
+            "set_voice" -> "voice: ${args.str("name")}"
+            "task_done" -> "done"
+            else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
+        }
+        val color = when (name) {
+            "create_file", "task_done", "remember_training" -> Color.rgb(105, 240, 174)
+            "open_app", "open_url", "call_contact" -> Color.rgb(0, 229, 255)
+            else -> Color.rgb(179, 136, 255)
+        }
+        showActionPill(label, color)
+    }
+
+    private fun showActionPill(caption: String, color: Int) {
+        JarvisAccessibilityService.instance?.actionOverlay?.showAction(caption, color)
     }
 
     fun getAuditSnapshot(): List<AuditEntry> = synchronized(auditLog) { auditLog.toList() }

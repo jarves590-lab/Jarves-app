@@ -59,6 +59,21 @@ class ActionOverlay(private val service: AccessibilityService) {
         )
     }
 
+    /**
+     * Shows a crisp floating status pill at the top of the screen for any non-element command
+     * (open_app, create_file, call_contact, set_alarm, media_control, press_key, etc.).
+     */
+    fun showAction(caption: String, accentColor: Int = Color.rgb(0, 229, 255)) {
+        val cleaned = caption.replace('\n', ' ').trim().take(42)
+        if (cleaned.isEmpty()) return
+        show(
+            mode = Mode.SCROLL,
+            bounds = Rect(),
+            caption = cleaned,
+            accentColor = accentColor
+        )
+    }
+
     fun clear() {
         mainHandler.post {
             mainHandler.removeCallbacks(hideRunnable)
