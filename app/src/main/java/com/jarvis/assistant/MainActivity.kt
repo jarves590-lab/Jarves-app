@@ -48,8 +48,6 @@ import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
-import com.jarvis.assistant.ui.settings.BusyCallScreen
-import com.jarvis.assistant.ui.settings.ModelPickerScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
 import com.jarvis.assistant.ui.settings.TrainingMemoryScreen
 import com.jarvis.assistant.ui.settings.VoiceLockScreen
@@ -65,10 +63,8 @@ class MainActivity : ComponentActivity() {
         SETTINGS,
         API_KEY,
         VOICE_PICKER,
-        MODEL_PICKER,
         ACCESSIBILITY_EXPLAINER,
         VOICE_LOCK,
-        BUSY_CALL,
         TRAINING
     }
 
@@ -94,11 +90,9 @@ class MainActivity : ComponentActivity() {
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
-            val selectedModel by controller.prefs.modelFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val voiceLockEnabled by controller.prefs.voiceLockEnabledFlow.collectAsState()
             val hasVoiceprint by controller.prefs.hasVoiceprintFlow.collectAsState()
-            val busyCallEnabled by controller.prefs.busyCallModeFlow.collectAsState()
             val trainingNotes by controller.prefs.trainingNotesFlow.collectAsState()
             val transientError by controller.transientError.collectAsState()
 
@@ -108,10 +102,8 @@ class MainActivity : ComponentActivity() {
                 route = when (route) {
                     Route.API_KEY,
                     Route.VOICE_PICKER,
-                    Route.MODEL_PICKER,
                     Route.ACCESSIBILITY_EXPLAINER,
                     Route.VOICE_LOCK,
-                    Route.BUSY_CALL,
                     Route.TRAINING -> Route.SETTINGS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
@@ -141,7 +133,6 @@ class MainActivity : ComponentActivity() {
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
                                 selectedVoice = selectedVoice,
-                                selectedModel = selectedModel,
                                 wakeWordEnabled = wakeWordEnabled,
                                 isDarkTheme = isDark,
                                 voiceLockStatus = when {
@@ -149,12 +140,10 @@ class MainActivity : ComponentActivity() {
                                     voiceLockEnabled -> "on"
                                     else -> "off"
                                 },
-                                busyCallStatus = if (busyCallEnabled) "on" else "off",
                                 trainingNoteCount = trainingNotes.size,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
-                                onOpenModelPicker = { route = Route.MODEL_PICKER },
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
@@ -166,7 +155,6 @@ class MainActivity : ComponentActivity() {
                                     route = Route.ACCESSIBILITY_EXPLAINER
                                 },
                                 onOpenVoiceLock = { route = Route.VOICE_LOCK },
-                                onOpenBusyCall = { route = Route.BUSY_CALL },
                                 onOpenTraining = { route = Route.TRAINING }
                             )
 
@@ -189,12 +177,6 @@ class MainActivity : ComponentActivity() {
                                 onBack = { route = Route.SETTINGS }
                             )
 
-                            Route.MODEL_PICKER -> ModelPickerScreen(
-                                selectedModel = selectedModel,
-                                onSelectModel = { model -> controller.prefs.setModel(model) },
-                                onBack = { route = Route.SETTINGS }
-                            )
-
                             Route.ACCESSIBILITY_EXPLAINER -> AccessibilityExplainerView(
                                 onBack = { route = Route.SETTINGS }
                             )
@@ -205,44 +187,6 @@ class MainActivity : ComponentActivity() {
                                 hasVoiceprint = hasVoiceprint,
                                 onPauseWakeWord = { controller.stopWakeWordOnly() },
                                 onResumeWakeWord = { controller.ensureWakeListeningIfStandby() },
-                                onBack = { route = Route.SETTINGS }
-                            )
-
-                            Route.BUSY_CALL -> BusyCallScreen(
-                                prefs = controller.prefs,
-                                busyCallEnabled = busyCallEnabled,
-                                trainingNotes = trainingNotes,
-                                onToggleBusyCall = { enabled ->
-                                    if (enabled) {
-                                        val hasPhone = ContextCompat.checkSelfPermission(
-                                            this@MainActivity,
-                                            Manifest.permission.READ_PHONE_STATE
-                                        ) == PackageManager.PERMISSION_GRANTED &&
-                                            ContextCompat.checkSelfPermission(
-                                                this@MainActivity,
-                                                Manifest.permission.ANSWER_PHONE_CALLS
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                        if (hasPhone) {
-                                            controller.prefs.setBusyCallMode(true)
-                                        } else {
-                                            permissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.READ_PHONE_STATE,
-                                                    Manifest.permission.ANSWER_PHONE_CALLS
-                                                )
-                                            )
-                                            controller.prefs.setBusyCallMode(true)
-                                        }
-                                    } else {
-                                        controller.prefs.setBusyCallMode(false)
-                                    }
-                                },
-                                onSaveNote = { note ->
-                                    controller.prefs.setBusyCallMode(busyCallEnabled, note)
-                                },
-                                onClearCallNotes = {
-                                    controller.prefs.forgetTrainingNoteMatching("[CALL NOTE]")
-                                },
                                 onBack = { route = Route.SETTINGS }
                             )
 
