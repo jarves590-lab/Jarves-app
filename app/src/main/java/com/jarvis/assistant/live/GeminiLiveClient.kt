@@ -48,6 +48,7 @@ class GeminiLiveClient(
         includeTools: Boolean,
         resumptionHandle: String? = null,
         modelName: String = JarvisConstants.GEMINI_MODEL,
+        includeGoogleSearch: Boolean = true,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -55,7 +56,14 @@ class GeminiLiveClient(
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools, resumptionHandle, modelName)
+                val setupPayload = buildSetupPayload(
+                    voiceName,
+                    systemInstruction,
+                    includeTools,
+                    resumptionHandle,
+                    modelName,
+                    includeGoogleSearch
+                )
                 ws.send(gson.toJson(setupPayload))
             }
 
@@ -247,7 +255,8 @@ class GeminiLiveClient(
         systemInstructionText: String,
         includeTools: Boolean,
         resumptionHandle: String? = null,
-        modelName: String = JarvisConstants.GEMINI_MODEL
+        modelName: String = JarvisConstants.GEMINI_MODEL,
+        includeGoogleSearch: Boolean = true
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -280,7 +289,7 @@ class GeminiLiveClient(
             add("sessionResumption", resumption)
             val vad = JsonObject().apply {
                 addProperty("disabled", false)
-                addProperty("silenceDurationMs", 800)
+                addProperty("silenceDurationMs", 450)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
@@ -291,10 +300,12 @@ class GeminiLiveClient(
                     add(JsonObject().apply {
                         add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())
                     })
-                    // Enable real-time Google Search grounding for live news, weather, scores, and prices.
-                    add(JsonObject().apply {
-                        add("googleSearch", JsonObject())
-                    })
+                    if (includeGoogleSearch) {
+                        // Enable real-time Google Search grounding when supported by the model.
+                        add(JsonObject().apply {
+                            add("googleSearch", JsonObject())
+                        })
+                    }
                 }
                 add("tools", toolsArr)
             }

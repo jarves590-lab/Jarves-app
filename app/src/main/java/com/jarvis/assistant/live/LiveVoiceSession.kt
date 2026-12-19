@@ -82,7 +82,10 @@ class LiveVoiceSession(
     private var setupCompleted = false
     @Volatile
     private var resumptionHandle: String? = null
+    @Volatile
+    private var googleSearchEnabled = true
     private val greetedCaller = AtomicBoolean(false)
+    private val greetedOnStart = AtomicBoolean(false)
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -91,6 +94,8 @@ class LiveVoiceSession(
         if (!active.compareAndSet(false, true)) return
         userStopped.set(false)
         greetedCaller.set(false)
+        greetedOnStart.set(false)
+        googleSearchEnabled = true
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onError("add your api key in settings")
@@ -189,6 +194,7 @@ class LiveVoiceSession(
             includeTools = true,
             resumptionHandle = resumptionHandle,
             modelName = prefs.getModel(),
+            includeGoogleSearch = googleSearchEnabled,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     setupCompleted = true
@@ -210,6 +216,12 @@ class LiveVoiceSession(
                     if (isBusyCallMode && greetedCaller.compareAndSet(false, true)) {
                         newClient.sendClientUserText(
                             "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner (for example: 'Hello, ami ekhon ektu busy achi... bolo ki dorkar?'), ask how you can help, and listen carefully."
+                        )
+                    } else if (!isBusyCallMode && lastMicLevel < SPEECH_ACTIVITY_THRESHOLD && greetedOnStart.compareAndSet(false, true)) {
+                        // Give an instant warm greeting right after tapping the orb so the user
+                        // immediately hears feedback that Jarvis is live and listening.
+                        newClient.sendClientUserText(
+                            "The user just tapped to start a live call. Say a tiny 1-second warm greeting right now (like 'হ্যাঁ, বলো!' or 'আমি শুনছি।') and listen immediately."
                         )
                     }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -285,6 +297,14 @@ class LiveVoiceSession(
                         reconnectCount++
                         scope.launch {
                             delay(backoffMs)
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
+                        }
+                    } else if (googleSearchEnabled && !setupCompleted) {
+                        // Fallback if the selected model rejects googleSearch + functionDeclarations together.
+                        googleSearchEnabled = false
+                        reconnectCount++
+                        scope.launch {
+                            delay(250L)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     } else if (resumptionHandle != null && reconnectCount < 2) {
