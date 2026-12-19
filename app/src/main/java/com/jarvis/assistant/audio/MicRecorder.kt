@@ -41,23 +41,23 @@ class MicRecorder {
         }
         val bufferSize = maxOf(minBuf, CHUNK_BYTES * 4)
 
-        val record = openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
-            ?: run {
-                Thread.sleep(150L)
-                openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
-            }
-            ?: run {
-                Thread.sleep(200L)
-                openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
-            }
-
+        var record = openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
         if (record == null) {
+            Thread.sleep(150L)
+            record = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+        }
+        if (record == null) {
+            Thread.sleep(200L)
+            record = openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
+        }
+
+        val startedRecord: AudioRecord = record ?: run {
             onError("mic failed")
             return false
         }
 
-        audioRecord = record
-        enableAudioEffects(record.audioSessionId)
+        audioRecord = startedRecord
+        enableAudioEffects(startedRecord.audioSessionId)
         running.set(true)
 
         val startedAtMs = SystemClock.elapsedRealtime()
@@ -70,7 +70,7 @@ class MicRecorder {
             var noiseFloor = 0.008f
             var gateOpenUntilMs = 0L
             var consecutiveZeroChunks = 0
-            var activeRecord = record
+            var activeRecord: AudioRecord = startedRecord
             var switchedToMicFallback = false
 
             while (running.get()) {
