@@ -125,7 +125,6 @@ class LiveVoiceSession(
         }
 
         connectSocket(apiKey)
-        startSilenceWatchdog()
     }
 
     fun stop() {
@@ -274,21 +273,6 @@ class LiveVoiceSession(
         }
     }
 
-    private fun startSilenceWatchdog() {
-        silenceWatchJob?.cancel()
-        silenceWatchJob = scope.launch {
-            while (isActive && active.get()) {
-                delay(500L)
-                val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
-                val busy = pcmPlayer.isPlaying() || toolRunning.get()
-                if (!busy && idleMs >= SILENCE_TIMEOUT_MS) {
-                    stopInternal(notify = true)
-                    break
-                }
-            }
-        }
-    }
-
     private fun stopInternal(notify: Boolean) {
         if (!active.getAndSet(false)) return
         silenceWatchJob?.cancel()
@@ -366,7 +350,6 @@ class LiveVoiceSession(
     }
 
     companion object {
-        private const val SILENCE_TIMEOUT_MS = 10_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
         private const val MAX_RECONNECTS = 2
         private const val OWNER_GRACE_WINDOW_MS = 3_500L
