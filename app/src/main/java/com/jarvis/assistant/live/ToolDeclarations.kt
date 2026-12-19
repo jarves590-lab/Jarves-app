@@ -213,6 +213,19 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "create_workflow_json",
+                    "Validate, pretty-print, and save an automation workflow or AI agent workflow (e.g. n8n, Make, Zapier, or custom multi-step agent) as a clean .json file in Downloads/Jarvis.",
+                    props = mapOf(
+                        "filename" to prop("string", "Workflow filename (e.g. auto_email_agent.json)"),
+                        "workflow_json" to prop("string", "Complete valid JSON string representing the automation workflow (nodes, connections, triggers, actions, error handling)"),
+                        "open_after_save" to prop("boolean", "Optional: open the saved JSON file immediately after saving")
+                    ),
+                    required = listOf("filename", "workflow_json")
+                )
+            )
+
+            add(
+                decl(
                     "tap",
                     "Tap or long-press an element from the latest inspect_screen list.",
                     props = mapOf(

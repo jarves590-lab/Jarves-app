@@ -177,6 +177,7 @@ class ToolDispatcher(
             "search_web_page" -> "google: ${args.str("query")}"
             "focus_mode" -> if (args.bool("enabled", false)) "focus mode: on" else "focus mode: off"
             "live_camera_vision" -> "camera vision"
+            "create_workflow_json" -> "saving workflow json"
             "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -286,6 +287,11 @@ class ToolDispatcher(
                     addProperty("message", "Camera opened. Wait ~1.5s or call see_screen() when the user points at the object.")
                 }
             }
+            "create_workflow_json" -> handleCreateWorkflowJson(
+                rawFilename = args.str("filename"),
+                rawJson = args.str("workflow_json"),
+                openAfterSave = args.bool("open_after_save", false)
+            )
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -388,6 +394,31 @@ class ToolDispatcher(
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
         }
+    }
+
+    private fun handleCreateWorkflowJson(
+        rawFilename: String,
+        rawJson: String,
+        openAfterSave: Boolean
+    ): JsonObject {
+        val cleaned = rawJson.trim()
+        if (cleaned.isEmpty()) {
+            return fail("empty_json", "workflow_json cannot be empty.")
+        }
+        val pretty = try {
+            val parsed = com.google.gson.JsonParser.parseString(cleaned)
+            com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(parsed)
+        } catch (t: Throwable) {
+            return fail("invalid_json", "Workflow JSON is invalid: ${t.message ?: "parse error"}. Fix the JSON syntax and retry.")
+        }
+        val baseName = rawFilename.trim().ifBlank { "jarvis_workflow" }.removeSuffix(".json")
+        return fileTools.createFile(
+            format = "json",
+            filename = "$baseName.json",
+            title = baseName,
+            content = pretty,
+            openAfterSave = openAfterSave
+        )
     }
 
     private fun handleDailyBriefing(): JsonObject {
