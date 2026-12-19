@@ -63,6 +63,31 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Immediately answers an active incoming audio or video call (WhatsApp, Messenger,
+     * Telegram, IMO, Instagram, or SIM call heads-up notification) when commanded by the user.
+     */
+    fun answerActiveIncomingCall(): Boolean {
+        // 1. Check all interactive windows (covers both full-screen call UI and heads-up banner).
+        runCatching {
+            val roots = ArrayList<AccessibilityNodeInfo>()
+            rootInActiveWindow?.let { roots.add(it) }
+            for (win in windows) {
+                win.root?.let { r ->
+                    if (roots.none { it == r }) roots.add(r)
+                }
+            }
+            for (root in roots) {
+                val answerBtn = findAnswerButton(root)
+                if (answerBtn != null && answerBtn.isEnabled && answerBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    lastVoipAutoAnswerMs = System.currentTimeMillis()
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /**
      * While Busy Call Mode is enabled, automatically answers incoming WhatsApp, Messenger,
      * Telegram, IMO, or Instagram calls when a verified incoming-call screen appears.
      */
@@ -183,7 +208,10 @@ class JarvisAccessibilityService : AccessibilityService() {
             "pick up",
             "receive",
             "answer call",
-            "accept call"
+            "accept call",
+            "answer video",
+            "accept video",
+            "join call"
         )
 
         private const val VOIP_ANSWER_COOLDOWN_MS = 10_000L

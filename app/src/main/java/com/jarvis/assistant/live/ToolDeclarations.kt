@@ -178,6 +178,13 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "answer_call",
+                    "Immediately answer a ringing incoming audio or video call on WhatsApp, Messenger, Telegram, IMO, Instagram, or SIM (including heads-up call notifications)."
+                )
+            )
+
+            add(
+                decl(
                     "set_busy_call_mode",
                     "Enable or disable free automatic incoming call answering on speakerphone while the user is busy. Jarvis greets the caller, listens to understand what they need, replies from the caller's perspective, and saves a [CALL NOTE] summary.",
                     props = mapOf(

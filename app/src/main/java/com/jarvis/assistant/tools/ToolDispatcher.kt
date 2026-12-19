@@ -76,6 +76,7 @@ class ToolDispatcher(
         val allowWhenLocked = name == "task_done" ||
             name == "pause_jarvis" ||
             name == "leave_session" ||
+            name == "answer_call" ||
             (name == "remember_training" && prefs.isBusyCallModeEnabled())
         if (!allowWhenLocked && !isDeviceUnlocked()) {
             return recordAndReturn(
@@ -147,6 +148,7 @@ class ToolDispatcher(
             "device_setting" -> "setting: ${args.str("setting")}"
             "set_alarm" -> "alarm: %02d:%02d".format(args.int("hour", 0), args.int("minute", 0))
             "set_timer" -> "timer: ${args.int("seconds", 0)}s"
+            "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
             "remember_training" -> "training saved"
@@ -216,6 +218,7 @@ class ToolDispatcher(
                 seconds = args.int("seconds", -1),
                 label = args.str("label").ifBlank { null }
             )
+            "answer_call" -> handleAnswerCall()
             "set_busy_call_mode" -> handleSetBusyCallMode(
                 enabled = args.bool("enabled", false),
                 note = args.str("note").ifBlank { null }
@@ -275,6 +278,33 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun handleAnswerCall(): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+        val voipAnswered = svc?.answerActiveIncomingCall() == true
+        if (voipAnswered) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Answered the incoming call.")
+            }
+        }
+        // Fallback: try answering a ringing SIM call directly via TelecomManager.
+        val simAnswered = runCatching {
+            val tm = appContext.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            @Suppress("DEPRECATION")
+            tm.acceptRingingCall()
+            true
+        }.getOrDefault(false)
+        return if (simAnswered) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Answered the incoming SIM call.")
+            }
+        } else {
+            fail("no_incoming_call", "No ringing audio or video call Answer button was found on screen.")
         }
     }
 
