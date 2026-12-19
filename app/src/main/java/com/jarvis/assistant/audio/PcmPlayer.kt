@@ -30,7 +30,7 @@ class PcmPlayer(
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
 
-    fun start() {
+    fun start(useMediaOutput: Boolean = false) {
         if (running.get()) return
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
@@ -39,7 +39,10 @@ class PcmPlayer(
         ).coerceAtLeast(SAMPLE_RATE / 5)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(
+                if (useMediaOutput) AudioAttributes.USAGE_MEDIA
+                else AudioAttributes.USAGE_VOICE_COMMUNICATION
+            )
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 

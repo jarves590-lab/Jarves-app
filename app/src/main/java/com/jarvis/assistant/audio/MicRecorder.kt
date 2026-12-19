@@ -24,6 +24,7 @@ class MicRecorder {
 
     @SuppressLint("MissingPermission")
     fun start(
+        preferPlainMic: Boolean = false,
         onChunk: (pcmBytes: ByteArray) -> Unit,
         onLevel: (Float) -> Unit,
         onError: (String) -> Unit
@@ -41,10 +42,12 @@ class MicRecorder {
         }
         val bufferSize = maxOf(minBuf, CHUNK_BYTES * 4)
 
-        var record = openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
+        val firstSource = if (preferPlainMic) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        val secondSource = if (preferPlainMic) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+        var record = openAndStartRecord(firstSource, bufferSize)
         if (record == null) {
             Thread.sleep(150L)
-            record = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+            record = openAndStartRecord(secondSource, bufferSize)
         }
         if (record == null) {
             Thread.sleep(200L)

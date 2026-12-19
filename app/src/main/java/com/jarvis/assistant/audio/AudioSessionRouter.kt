@@ -18,10 +18,20 @@ class AudioSessionRouter(context: Context) {
     private var focusRequest: AudioFocusRequest? = null
     private var previousMode: Int = AudioManager.MODE_NORMAL
     private var acquired = false
+    private var busyCallMode = false
 
-    fun acquire() {
+    fun acquire(isBusyCall: Boolean = false) {
         if (acquired) return
         acquired = true
+        busyCallMode = isBusyCall
+
+        if (isBusyCall) {
+            // During an active SIM/VoIP call, do NOT steal audio focus or overwrite
+            // MODE_IN_CALL — just keep speakerphone routed so both sides can hear clearly.
+            routeSpeakerIfNoHeadset()
+            return
+        }
+
         previousMode = audioManager.mode
 
         val attrs = AudioAttributes.Builder()
@@ -62,6 +72,8 @@ class AudioSessionRouter(context: Context) {
     fun release() {
         if (!acquired) return
         acquired = false
+        val wasBusyCall = busyCallMode
+        busyCallMode = false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { audioManager.clearCommunicationDevice() }
@@ -70,7 +82,9 @@ class AudioSessionRouter(context: Context) {
             runCatching { audioManager.isSpeakerphoneOn = false }
         }
 
-        runCatching { audioManager.mode = previousMode }
+        if (!wasBusyCall) {
+            runCatching { audioManager.mode = previousMode }
+        }
         focusRequest?.let { req ->
             runCatching { audioManager.abandonAudioFocusRequest(req) }
         }

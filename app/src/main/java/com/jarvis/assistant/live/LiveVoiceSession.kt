@@ -97,9 +97,11 @@ class LiveVoiceSession(
         }
 
         toolDispatcher.resetTaskState()
-        audioRouter.acquire()
-        ChimePlayer.playConnectChime()
-        pcmPlayer.start()
+        audioRouter.acquire(isBusyCall = isBusyCallMode)
+        if (!isBusyCallMode) {
+            ChimePlayer.playConnectChime()
+        }
+        pcmPlayer.start(useMediaOutput = isBusyCallMode)
         updateState(OrbState.LISTENING)
         markActivity()
         // Open an initial grace window when a session starts so the very first command
@@ -110,6 +112,7 @@ class LiveVoiceSession(
         connectSocket(apiKey)
 
         val micStarted = micRecorder.start(
+            preferPlainMic = isBusyCallMode,
             onChunk = { pcm ->
                 if (!active.get()) return@start
                 if (setupCompleted) {
