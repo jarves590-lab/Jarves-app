@@ -105,6 +105,23 @@ class GeminiLiveClient(
         webSocket?.send(gson.toJson(root))
     }
 
+    /**
+     * Streams a JPEG screenshot frame directly into Gemini Live so Jarvis can visually see the screen.
+     */
+    fun sendImageFrame(jpegBase64: String) {
+        val mediaObj = JsonObject().apply {
+            addProperty("mimeType", "image/jpeg")
+            addProperty("data", jpegBase64)
+        }
+        val realtimeInput = JsonObject().apply {
+            add("video", mediaObj)
+        }
+        val root = JsonObject().apply {
+            add("realtimeInput", realtimeInput)
+        }
+        webSocket?.send(gson.toJson(root))
+    }
+
     fun sendClientUserText(text: String) {
         val part = JsonObject().apply { addProperty("text", text) }
         val parts = JsonArray().apply { add(part) }

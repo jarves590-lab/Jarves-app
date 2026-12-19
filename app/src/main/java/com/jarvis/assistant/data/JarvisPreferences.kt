@@ -60,6 +60,9 @@ class JarvisPreferences(context: Context) {
     private val _trainingNotesFlow = MutableStateFlow(getTrainingNotes())
     val trainingNotesFlow: StateFlow<List<String>> = _trainingNotesFlow.asStateFlow()
 
+    private val _busyCallModeFlow = MutableStateFlow(isBusyCallModeEnabled())
+    val busyCallModeFlow: StateFlow<Boolean> = _busyCallModeFlow.asStateFlow()
+
     private val gson = Gson()
 
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
@@ -145,6 +148,7 @@ class JarvisPreferences(context: Context) {
             editor.putString(KEY_BUSY_CALL_NOTE, note.trim())
         }
         editor.apply()
+        _busyCallModeFlow.value = enabled
     }
 
     fun getBusyCallNote(): String = prefs.getString(KEY_BUSY_CALL_NOTE, "")?.trim().orEmpty()

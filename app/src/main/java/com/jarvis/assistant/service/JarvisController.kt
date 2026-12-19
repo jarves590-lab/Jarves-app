@@ -49,6 +49,9 @@ class JarvisController private constructor(context: Context) {
         },
         onLeaveRequested = {
             leaveSessionAndReleaseMic()
+        },
+        onScreenshotCaptured = { jpegB64 ->
+            activeSession?.sendVisionFrame(jpegB64)
         }
     )
 

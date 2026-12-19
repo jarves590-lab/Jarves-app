@@ -14,6 +14,73 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "see_screen",
+                    "Capture an actual screenshot image of the current screen so you can visually see icons, photos, charts, or unlabeled buttons (Android 11+)."
+                )
+            )
+
+            add(
+                decl(
+                    "end_call",
+                    "End or decline the currently active or ringing audio/video call on WhatsApp, Messenger, Telegram, IMO, Instagram, or SIM."
+                )
+            )
+
+            add(
+                decl(
+                    "read_notifications",
+                    "Read the latest incoming notifications (WhatsApp, Messenger, SMS, or any app).",
+                    props = mapOf(
+                        "limit" to prop("integer", "Number of latest notifications to return (1..25)"),
+                        "app_filter" to prop("string", "Optional app name or sender keyword filter")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "set_reminder",
+                    "Schedule a local notification reminder at a specific time or after X minutes.",
+                    props = mapOf(
+                        "message" to prop("string", "Reminder text"),
+                        "minutes_from_now" to prop("integer", "Optional minutes from now"),
+                        "hour" to prop("integer", "Optional hour 0..23"),
+                        "minute" to prop("integer", "Optional minute 0..59")
+                    ),
+                    required = listOf("message")
+                )
+            )
+
+            add(
+                decl(
+                    "open_camera",
+                    "Open the camera app in back photo, front selfie, or video mode.",
+                    props = mapOf(
+                        "mode" to prop("string", "Camera mode", listOf("back", "front", "selfie", "video"))
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "share_file",
+                    "Share a saved file from Downloads/Jarvis (PDF, DOCX, XLSX, CSV, TXT, etc.) via Android share sheet or directly to WhatsApp/Messenger/Telegram/Gmail.",
+                    props = mapOf(
+                        "filename" to prop("string", "Filename or keyword (leave empty for the latest saved Jarvis file)"),
+                        "target_app" to prop("string", "Optional target app: whatsapp, messenger, telegram, or gmail")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "device_status",
+                    "Get real-time battery percentage, charging state, Wi-Fi/Mobile network status, and free storage space."
+                )
+            )
+
+            add(
+                decl(
                     "tap",
                     "Tap or long-press an element from the latest inspect_screen list.",
                     props = mapOf(

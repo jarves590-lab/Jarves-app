@@ -162,6 +162,12 @@ class LiveVoiceSession(
         pendingVoiceReconnect.set(true)
     }
 
+    fun sendVisionFrame(jpegBase64: String) {
+        if (active.get() && setupCompleted) {
+            runCatching { client?.sendImageFrame(jpegBase64) }
+        }
+    }
+
     private fun connectSocket(apiKey: String) {
         if (!active.get()) return
         setupCompleted = false

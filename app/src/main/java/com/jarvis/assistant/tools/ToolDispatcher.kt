@@ -24,7 +24,8 @@ class ToolDispatcher(
     private val prefs: JarvisPreferences,
     private val onVoiceSwitched: (String) -> Unit,
     private val onPauseRequested: () -> Unit = {},
-    private val onLeaveRequested: () -> Unit = {}
+    private val onLeaveRequested: () -> Unit = {},
+    private val onScreenshotCaptured: (String) -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -77,6 +78,8 @@ class ToolDispatcher(
             name == "pause_jarvis" ||
             name == "leave_session" ||
             name == "answer_call" ||
+            name == "end_call" ||
+            name == "device_status" ||
             (name == "remember_training" && prefs.isBusyCallModeEnabled())
         if (!allowWhenLocked && !isDeviceUnlocked()) {
             return recordAndReturn(
@@ -148,6 +151,13 @@ class ToolDispatcher(
             "device_setting" -> "setting: ${args.str("setting")}"
             "set_alarm" -> "alarm: %02d:%02d".format(args.int("hour", 0), args.int("minute", 0))
             "set_timer" -> "timer: ${args.int("seconds", 0)}s"
+            "see_screen" -> "viewing screen"
+            "end_call" -> "ending call"
+            "read_notifications" -> "reading notifications"
+            "set_reminder" -> "reminder set"
+            "open_camera" -> "opening camera"
+            "share_file" -> "sharing file"
+            "device_status" -> "checking phone status"
             "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -177,6 +187,24 @@ class ToolDispatcher(
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         return when (name) {
             "inspect_screen" -> screenInspector.inspect()
+            "see_screen" -> handleSeeScreen()
+            "end_call" -> handleEndCall()
+            "read_notifications" -> handleReadNotifications(
+                limit = args.int("limit", 8),
+                filter = args.str("app_filter").ifBlank { null }
+            )
+            "set_reminder" -> directTools.setReminder(
+                message = args.str("message"),
+                minutesFromNow = if (args.has("minutes_from_now") && !args.get("minutes_from_now").isJsonNull) args.int("minutes_from_now") else null,
+                hour = if (args.has("hour") && !args.get("hour").isJsonNull) args.int("hour") else null,
+                minute = if (args.has("minute") && !args.get("minute").isJsonNull) args.int("minute") else null
+            )
+            "open_camera" -> directTools.openCamera(args.str("mode", "back"))
+            "share_file" -> directTools.shareSavedFile(
+                filenameQuery = args.str("filename"),
+                targetApp = args.str("target_app").ifBlank { null }
+            )
+            "device_status" -> directTools.getDeviceStatus()
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -278,6 +306,83 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleSeeScreen(): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+            ?: return fail("accessibility_disabled", "Enable phone control in Settings.")
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return fail("unsupported_android", "Screenshot vision requires Android 11 or newer. Use inspect_screen instead.")
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var captured: String? = null
+        svc.captureScreenshotBase64 { b64 ->
+            captured = b64
+            latch.countDown()
+        }
+        latch.await(4, TimeUnit.SECONDS)
+        val img = captured ?: return fail("screenshot_failed", "Could not capture screen image (app may block screenshots). Use inspect_screen instead.")
+        onScreenshotCaptured(img)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Screenshot captured and sent to your vision. Describe or act based on what you see.")
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun handleEndCall(): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+        if (svc?.endOrDeclineActiveCall() == true) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Ended/declined the call.")
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val ended = runCatching {
+                val tm = appContext.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+                @Suppress("DEPRECATION")
+                tm.endCall()
+            }.getOrDefault(false)
+            if (ended) {
+                return JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", "Ended the SIM call.")
+                }
+            }
+        }
+        return fail("no_active_call", "No active or ringing call end button found.")
+    }
+
+    private fun handleReadNotifications(limit: Int, filter: String?): JsonObject {
+        if (!com.jarvis.assistant.service.JarvisNotificationService.isEnabled(appContext)) {
+            runCatching {
+                appContext.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return fail(
+                "notification_access_off",
+                "Opened Notification Access settings. Ask the user to enable Jarvis so notifications can be read."
+            )
+        }
+        val items = com.jarvis.assistant.service.JarvisNotificationService.getLatest(limit, filter)
+        if (items.isEmpty()) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("notifications", "No recent notifications found.")
+            }
+        }
+        val formatted = items.joinToString("\n") { n ->
+            val app = n.packageName.substringAfterLast('.')
+            "[$app] ${n.title}: ${n.text}"
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            addProperty("notifications", formatted)
         }
     }
 

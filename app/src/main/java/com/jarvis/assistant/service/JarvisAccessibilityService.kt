@@ -3,11 +3,16 @@ package com.jarvis.assistant.service
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
+import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.ByteArrayOutputStream
 
 /**
  * Accessibility service backing ScreenInspector and screen-control tools on a dedicated HandlerThread.
@@ -85,6 +90,116 @@ class JarvisAccessibilityService : AccessibilityService() {
             }
         }
         return false
+    }
+
+    /**
+     * Immediately ends or declines an active/ringing audio or video call on WhatsApp,
+     * Messenger, Telegram, IMO, Instagram, or SIM.
+     */
+    fun endOrDeclineActiveCall(): Boolean {
+        runCatching {
+            val roots = ArrayList<AccessibilityNodeInfo>()
+            rootInActiveWindow?.let { roots.add(it) }
+            for (win in windows) {
+                win.root?.let { r ->
+                    if (roots.none { it == r }) roots.add(r)
+                }
+            }
+            for (root in roots) {
+                val endBtn = findCallButton(root, END_BUTTON_LABELS, END_BUTTON_IDS)
+                if (endBtn != null && endBtn.isEnabled && endBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * Captures the current screen as a scaled JPEG Base64 string (API 30+, zero extra permissions)
+     * so Gemini Live can visually inspect icons, images, charts, and unlabeled UI elements.
+     */
+    fun captureScreenshotBase64(callback: (String?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            callback(null)
+            return
+        }
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                executor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val b64 = runCatching {
+                            val hwBitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                            val soft = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                            result.hardwareBuffer.close()
+                            hwBitmap?.recycle()
+                            if (soft == null) return@runCatching null
+
+                            val maxWidth = 720
+                            val scaled = if (soft.width > maxWidth) {
+                                val ratio = maxWidth.toFloat() / soft.width.toFloat()
+                                val h = (soft.height * ratio).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(soft, maxWidth, h, true).also {
+                                    if (it !== soft) soft.recycle()
+                                }
+                            } else {
+                                soft
+                            }
+
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 68, out)
+                            scaled.recycle()
+                            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                        }.getOrNull()
+                        executor.shutdown()
+                        callback(b64)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        executor.shutdown()
+                        callback(null)
+                    }
+                }
+            )
+        }.onFailure {
+            executor.shutdown()
+            callback(null)
+        }
+    }
+
+    private fun findCallButton(
+        node: AccessibilityNodeInfo?,
+        labels: List<String>,
+        idSuffixes: List<String>
+    ): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+
+        val matched = labels.any { label ->
+            txt == label || desc == label || desc.startsWith("$label ")
+        } || idSuffixes.any { suffix -> id.endsWith(suffix) }
+
+        if (matched) {
+            var cur: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (cur != null && depth < 3) {
+                if (cur.isClickable) return cur
+                cur = cur.parent
+                depth++
+            }
+            return node
+        }
+
+        for (i in 0 until node.childCount) {
+            val found = findCallButton(node.getChild(i), labels, idSuffixes)
+            if (found != null) return found
+        }
+        return null
     }
 
     /**
@@ -212,6 +327,25 @@ class JarvisAccessibilityService : AccessibilityService() {
             "answer video",
             "accept video",
             "join call"
+        )
+
+        private val END_BUTTON_LABELS = listOf(
+            "end call",
+            "hang up",
+            "decline",
+            "reject",
+            "dismiss",
+            "leave call",
+            "end",
+            "disconnect"
+        )
+
+        private val END_BUTTON_IDS = listOf(
+            ":id/end_call_btn",
+            ":id/decline_btn",
+            ":id/reject_call_button",
+            ":id/call_decline_btn",
+            ":id/hangup_btn"
         )
 
         private const val VOIP_ANSWER_COOLDOWN_MS = 10_000L
