@@ -434,58 +434,10 @@ class LiveVoiceSession(
     }
 
     private fun forwardChunkIfOwner(pcm: ByteArray) {
-        val ownerPrint = if (!bypassVoiceLock && prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
-        if (ownerPrint == null) {
-            client?.sendAudioChunk(pcm)
-            return
-        }
-
-        val now = SystemClock.elapsedRealtime()
-        if (now <= ownerVerifiedUntilMs) {
-            if (lastMicLevel > SPEECH_ACTIVITY_THRESHOLD) {
-                ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
-            }
-            client?.sendAudioChunk(pcm)
-            return
-        }
-
-        // Not currently in verified window: only buffer chunks when speech is active.
-        if (lastMicLevel <= SPEECH_ACTIVITY_THRESHOLD) {
-            preRollChunks.clear()
-            preRollBytes = 0
-            return
-        }
-
-        preRollChunks.add(pcm.copyOf())
-        preRollBytes += pcm.size
-        if (preRollBytes >= VERIFY_MIN_BYTES) {
-            val combined = ByteArray(preRollBytes)
-            var off = 0
-            for (c in preRollChunks) {
-                System.arraycopy(c, 0, combined, off, c.size)
-                off += c.size
-            }
-            val matched = speakerVerifier.isOwner(
-                combined,
-                ownerPrint,
-                threshold = SpeakerVerifier.LIVE_SIMILARITY_THRESHOLD
-            )
-            if (matched) {
-                ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
-                markActivity()
-                for (c in preRollChunks) {
-                    client?.sendAudioChunk(c)
-                }
-                preRollChunks.clear()
-                preRollBytes = 0
-            } else {
-                // Non-owner voice detected: drop oldest chunk and keep listening smoothly.
-                while (preRollChunks.size > 2) {
-                    val dropped = preRollChunks.removeAt(0)
-                    preRollBytes -= dropped.size
-                }
-            }
-        }
+        // Owner voiceprint lock is enforced strictly at wake-up (WakeWordEngine) and on
+        // manual unlocked taps. Once a live session is active, always stream audio smoothly
+        // so Jarvis NEVER goes deaf after a quiet pause in the middle of a conversation.
+        client?.sendAudioChunk(pcm)
     }
 
     private fun markActivity() {
