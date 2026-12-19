@@ -96,13 +96,20 @@ object BlockedApps {
         val pkg = packageName?.lowercase().orEmpty()
         val app = appName?.lowercase().orEmpty()
         if (pkg in BLOCKED_PACKAGES) return true
-        return BLOCKED_KEYWORDS.any { kw -> pkg.contains(kw) || app.contains(kw) }
+        // Match whole package segments or words so normal apps are never falsely blocked.
+        val pkgTokens = pkg.split('.', '_', '-').filter { it.isNotEmpty() }.toSet()
+        return BLOCKED_KEYWORDS.any { kw ->
+            kw in pkgTokens || Regex("""\b${Regex.escape(kw)}\b""").containsMatchIn(app)
+        }
     }
 
     fun isSensitiveTextInput(isPasswordNode: Boolean, nodeLabel: String, textToType: String): Boolean {
         if (isPasswordNode) return true
         val lowerLabel = nodeLabel.lowercase()
-        if (SENSITIVE_FIELD_HINTS.any { lowerLabel.contains(it) }) return true
+        // Use word-boundary matching so words like "shopping", "opinion", "typing", "pinned" are not blocked by "pin".
+        if (SENSITIVE_FIELD_HINTS.any { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(lowerLabel) }) {
+            return true
+        }
         return containsLuhnCardNumber(textToType)
     }
 

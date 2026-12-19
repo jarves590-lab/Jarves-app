@@ -2,13 +2,15 @@ package com.jarvis.assistant.tools
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.google.gson.JsonObject
@@ -16,6 +18,7 @@ import com.jarvis.assistant.service.JarvisAccessibilityService
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Inspects and acts on the foreground screen using JarvisAccessibilityService's HandlerThread.
@@ -29,9 +32,12 @@ class ScreenInspector(private val context: Context) {
         val flags: String,
         val position: String,
         val bounds: Rect,
+        val className: String,
+        val viewId: String,
         val isClickable: Boolean,
         val isLongClickable: Boolean,
         val isEditable: Boolean,
+        val supportsSetText: Boolean,
         val isCheckable: Boolean,
         val isChecked: Boolean,
         val isEnabled: Boolean,
@@ -148,12 +154,13 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
         }
 
-        val acted = runOnServiceThread(service) {
-            performTypeOnNode(service, target, text, submit, clearFirst)
-        } ?: false
+        val acted = performTypeReliable(service, target, text, submit, clearFirst)
 
         if (!acted) {
-            return errorJson("type_failed", "Could not type into '${target.label}'.")
+            return errorJson(
+                "type_failed",
+                "Could not type into '${target.label}'. Try tapping the input box first and inspect_screen again."
+            )
         }
 
         return settleAndRespond(service, prev.signature)
@@ -195,7 +202,7 @@ class ScreenInspector(private val context: Context) {
                 "recents" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
                 "notifications" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                 "enter" -> {
-                    val focused = service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    val focused = findFocusedInputNode(service)
                     if (focused != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                     } else {
@@ -239,8 +246,8 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun settleAndRespond(service: JarvisAccessibilityService, prevSig: String): JsonObject {
-        Thread.sleep(300L)
-        val deadline = System.currentTimeMillis() + 1500L
+        Thread.sleep(280L)
+        val deadline = System.currentTimeMillis() + 1400L
         var stableSince = System.currentTimeMillis()
         var lastSeenSig = ""
         var latestSnap: ScreenSnapshot? = null
@@ -290,14 +297,14 @@ class ScreenInspector(private val context: Context) {
             keyboardOpen = service.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         }
 
-        val elements = ArrayList<InspectedElement>(MAX_ELEMENTS)
+        val rawElements = ArrayList<InspectedElement>(MAX_RAW_ELEMENTS)
         var hasProgressBar = false
         var scrollableAbove = false
         var scrollableBelow = false
         var title = ""
 
         fun walk(node: AccessibilityNodeInfo?) {
-            if (node == null || elements.size >= MAX_ELEMENTS) return
+            if (node == null || rawElements.size >= MAX_RAW_ELEMENTS) return
             if (!node.isVisibleToUser) return
 
             val rect = Rect()
@@ -305,6 +312,7 @@ class ScreenInspector(private val context: Context) {
             if (rect.width() <= 0 || rect.height() <= 0) return
 
             val className = node.className?.toString().orEmpty()
+            val viewId = node.viewIdResourceName.orEmpty()
             if (className.contains("ProgressBar", ignoreCase = true)) {
                 hasProgressBar = true
             }
@@ -318,21 +326,13 @@ class ScreenInspector(private val context: Context) {
                 }
             }
 
-            val rawText = node.text?.toString().orEmpty()
-            val rawDesc = node.contentDescription?.toString().orEmpty()
-            val rawHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                node.hintText?.toString().orEmpty()
-            } else {
-                ""
-            }
-            val combinedText = rawText.ifBlank { rawDesc }.ifBlank { rawHint }
-                .replace('\n', ' ')
-                .replace('\r', ' ')
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-
+            val combinedText = extractNodeLabel(node)
+            val supportsSetText = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
             val clickable = node.isClickable
-            val editable = node.isEditable
+            val editable = node.isEditable ||
+                supportsSetText ||
+                className.contains("EditText", ignoreCase = true) ||
+                className.contains("AutoCompleteTextView", ignoreCase = true)
             val checkable = node.isCheckable
 
             if (title.isEmpty() && combinedText.isNotEmpty() && !clickable && rect.top < screenH / 5) {
@@ -347,20 +347,23 @@ class ScreenInspector(private val context: Context) {
                     "(no label)"
                 }
                 val role = inferRole(className, clickable, editable, checkable)
-                val flags = buildFlags(node)
+                val flags = buildFlags(node, editable)
                 val pos = inferPosition(rect, screenW, screenH)
 
-                elements.add(
+                rawElements.add(
                     InspectedElement(
-                        index = elements.size + 1,
+                        index = rawElements.size + 1,
                         role = role,
                         label = label,
                         flags = flags,
                         position = pos,
                         bounds = rect,
+                        className = className,
+                        viewId = viewId,
                         isClickable = clickable,
                         isLongClickable = node.isLongClickable,
                         isEditable = editable,
+                        supportsSetText = supportsSetText,
                         isCheckable = checkable,
                         isChecked = node.isChecked,
                         isEnabled = node.isEnabled,
@@ -371,7 +374,7 @@ class ScreenInspector(private val context: Context) {
 
             val count = node.childCount
             for (i in 0 until count) {
-                if (elements.size >= MAX_ELEMENTS) break
+                if (rawElements.size >= MAX_RAW_ELEMENTS) break
                 val child = node.getChild(i)
                 walk(child)
             }
@@ -379,7 +382,18 @@ class ScreenInspector(private val context: Context) {
 
         walk(root)
 
-        val sig = computeSignature(pkg, elements)
+        val deduped = deduplicateElements(rawElements)
+        // Always keep editable input fields even if the screen has many elements.
+        val limited = if (deduped.size <= MAX_ELEMENTS) {
+            deduped
+        } else {
+            val editableItems = deduped.filter { it.isEditable }
+            val others = deduped.filterNot { it.isEditable }.take((MAX_ELEMENTS - editableItems.size).coerceAtLeast(0))
+            (others + editableItems).sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        }
+        val indexed = limited.mapIndexed { idx, el -> el.copy(index = idx + 1) }
+
+        val sig = computeSignature(pkg, indexed)
         return ScreenSnapshot(
             packageName = pkg,
             appName = appName,
@@ -389,8 +403,49 @@ class ScreenInspector(private val context: Context) {
             hasProgressBar = hasProgressBar,
             scrollableAbove = scrollableAbove,
             scrollableBelow = scrollableBelow,
-            elements = elements
+            elements = indexed
         )
+    }
+
+    /**
+     * Removes redundant parent/child duplicates with identical label and nearly identical bounds,
+     * keeping the more actionable node (editable > checkable > clickable > static text).
+     */
+    private fun deduplicateElements(raw: List<InspectedElement>): List<InspectedElement> {
+        val result = ArrayList<InspectedElement>(raw.size)
+        for (candidate in raw) {
+            val existingIdx = result.indexOfFirst { existing ->
+                existing.label.equals(candidate.label, ignoreCase = true) &&
+                    boundsNearlyEqual(existing.bounds, candidate.bounds)
+            }
+            if (existingIdx == -1) {
+                result.add(candidate)
+            } else {
+                val existing = result[existingIdx]
+                if (actionPriority(candidate) > actionPriority(existing)) {
+                    result[existingIdx] = candidate
+                }
+            }
+        }
+        return result
+    }
+
+    private fun actionPriority(el: InspectedElement): Int {
+        var score = 0
+        if (el.isEditable) score += 100
+        if (el.supportsSetText) score += 50
+        if (el.isCheckable) score += 30
+        if (el.isClickable) score += 20
+        if (el.isLongClickable) score += 5
+        if (el.label != "(no label)") score += 10
+        return score
+    }
+
+    private fun boundsNearlyEqual(a: Rect, b: Rect, tol: Int = 12): Boolean {
+        return kotlin.math.abs(a.left - b.left) <= tol &&
+            kotlin.math.abs(a.top - b.top) <= tol &&
+            kotlin.math.abs(a.right - b.right) <= tol &&
+            kotlin.math.abs(a.bottom - b.bottom) <= tol
     }
 
     private fun performTapOnNode(
@@ -399,56 +454,334 @@ class ScreenInspector(private val context: Context) {
         longPress: Boolean
     ): Boolean {
         val root = service.rootInActiveWindow ?: return false
-        val node = findMatchingNode(root, target)
+        val node = findBestNodeForTap(root, target, longPress)
         val actionId = if (longPress) {
             AccessibilityNodeInfo.ACTION_LONG_CLICK
         } else {
             AccessibilityNodeInfo.ACTION_CLICK
         }
-        if (node != null && node.performAction(actionId)) {
-            return true
+
+        if (node != null) {
+            var current: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (current != null && depth < 4) {
+                val canPerform = if (longPress) current.isLongClickable else current.isClickable
+                if (canPerform && current.performAction(actionId)) {
+                    return true
+                }
+                current = current.parent
+                depth++
+            }
+            if (node.performAction(actionId)) {
+                return true
+            }
         }
-        // Fallback: dispatch tap gesture at element center if node action returned false.
+
+        // Fallback: dispatch tap gesture at element center and wait for completion.
         val cx = target.bounds.centerX().toFloat()
         val cy = target.bounds.centerY().toFloat()
         if (cx <= 0f || cy <= 0f) return false
-        val path = Path().apply { moveTo(cx, cy) }
-        val duration = if (longPress) 550L else 60L
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-            .build()
-        return service.dispatchGesture(gesture, null, null)
+        return dispatchTapGesture(service, cx, cy, if (longPress) 550L else 60L)
     }
 
-    private fun performTypeOnNode(
+    /**
+     * Robust multi-stage typing designed to work in Google Gemini, Jetpack Compose,
+     * WebViews, chat apps, and standard Android EditText fields.
+     */
+    private fun performTypeReliable(
         service: JarvisAccessibilityService,
         target: InspectedElement,
         text: String,
         submit: Boolean,
         clearFirst: Boolean
     ): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        val node = findMatchingNode(root, target) ?: return false
-
-        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-
-        if (clearFirst) {
-            val clearArgs = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        // Stage 1: Click + focus the target field (activates Compose/Gemini prompt bars).
+        runOnServiceThread(service) {
+            val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+            val initialNode = findBestEditableNode(root, target) ?: findBestNodeForTap(root, target, false)
+            if (initialNode != null) {
+                val clicked = initialNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (!clicked) {
+                    val cx = target.bounds.centerX().toFloat()
+                    val cy = target.bounds.centerY().toFloat()
+                    if (cx > 0f && cy > 0f) {
+                        dispatchTapGesture(service, cx, cy, 60L)
+                    }
+                }
+                initialNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                true
+            } else {
+                val cx = target.bounds.centerX().toFloat()
+                val cy = target.bounds.centerY().toFloat()
+                if (cx > 0f && cy > 0f) dispatchTapGesture(service, cx, cy, 60L) else false
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
         }
 
-        val setArgs = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        val typed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+        // Give Gemini/Compose apps time to swap placeholder -> active EditText & open IME.
+        Thread.sleep(260L)
 
-        if (typed && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        // Stage 2: Re-resolve the active editable/focused node and try ACTION_SET_TEXT.
+        var typed = runOnServiceThread(service) {
+            val node = resolveActiveInputNode(service, target) ?: return@runOnServiceThread false
+
+            if (clearFirst) {
+                clearNodeText(node)
+            }
+
+            val setArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            val okSet = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+            if (okSet) return@runOnServiceThread true
+
+            // Try focusing again once before clipboard fallback.
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            false
+        } ?: false
+
+        // Stage 3: Fallback via ClipboardManager + ACTION_PASTE (works in Gemini & rich editors!).
+        if (!typed) {
+            val clipboardOk = setClipboardText(text)
+            if (clipboardOk) {
+                Thread.sleep(100L)
+                typed = runOnServiceThread(service) {
+                    val node = resolveActiveInputNode(service, target) ?: return@runOnServiceThread false
+                    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    if (clearFirst) {
+                        selectAllNodeText(node)
+                    }
+                    node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                } ?: false
+            }
         }
+
+        // Stage 4: Optional IME Enter / submit.
+        if (typed && submit) {
+            Thread.sleep(160L)
+            runOnServiceThread(service) {
+                val node = resolveActiveInputNode(service, target) ?: findFocusedInputNode(service)
+                if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                } else {
+                    false
+                }
+            }
+        }
+
         return typed
+    }
+
+    private fun resolveActiveInputNode(
+        service: JarvisAccessibilityService,
+        target: InspectedElement
+    ): AccessibilityNodeInfo? {
+        // 1. Check currently focused input node first (best after clicking Gemini's prompt bar).
+        val focused = findFocusedInputNode(service)
+        if (focused != null && isNodeEditable(focused)) {
+            return focused
+        }
+
+        // 2. Search the active window for the best editable node matching the target.
+        val root = service.rootInActiveWindow ?: return null
+        findBestEditableNode(root, target)?.let { return it }
+
+        // 3. Fallback: if there is a single editable node near the target vertically, use it.
+        val allEditable = ArrayList<AccessibilityNodeInfo>()
+        collectEditableNodes(root, allEditable)
+        if (allEditable.size == 1) return allEditable[0]
+        return allEditable.minByOrNull { node ->
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            kotlin.math.abs(r.centerY() - target.bounds.centerY()) +
+                kotlin.math.abs(r.centerX() - target.bounds.centerX())
+        }
+    }
+
+    private fun findFocusedInputNode(service: JarvisAccessibilityService): AccessibilityNodeInfo? {
+        service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+        runCatching {
+            for (win in service.windows) {
+                win.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun findBestEditableNode(
+        root: AccessibilityNodeInfo,
+        target: InspectedElement
+    ): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MIN_VALUE
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || !node.isVisibleToUser) return
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val editable = isNodeEditable(node)
+            val supportsSet = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+
+            if (editable || supportsSet) {
+                val exactBounds = rect == target.bounds
+                val containsCenter = rect.contains(target.bounds.centerX(), target.bounds.centerY())
+                val targetContainsCenter = target.bounds.contains(rect.centerX(), rect.centerY())
+                val intersects = Rect.intersects(rect, target.bounds)
+
+                if (exactBounds || containsCenter || targetContainsCenter || intersects) {
+                    var score = 0
+                    if (exactBounds) score += 100
+                    if (containsCenter && targetContainsCenter) score += 60
+                    if (targetContainsCenter) score += 40
+                    if (supportsSet) score += 35
+                    if (node.isEditable) score += 30
+                    if (node.isFocused) score += 25
+                    if (node.className?.toString()?.contains("EditText", ignoreCase = true) == true) score += 20
+                    if (labelsMatch(extractNodeLabel(node), target.label)) score += 25
+
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = node
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+
+        walk(root)
+        return best
+    }
+
+    private fun findBestNodeForTap(
+        root: AccessibilityNodeInfo,
+        target: InspectedElement,
+        longPress: Boolean
+    ): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MIN_VALUE
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || !node.isVisibleToUser) return
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect == target.bounds || boundsNearlyEqual(rect, target.bounds, tol = 4)) {
+                var score = 0
+                if (rect == target.bounds) score += 50
+                val nodeLabel = extractNodeLabel(node)
+                if (target.label != "(no label)" && labelsMatch(nodeLabel, target.label)) score += 40
+                if (target.className.isNotEmpty() && node.className?.toString() == target.className) score += 25
+                if (target.viewId.isNotEmpty() && node.viewIdResourceName == target.viewId) score += 30
+                if (if (longPress) node.isLongClickable else node.isClickable) score += 20
+                if (node.isEditable && target.isEditable) score += 15
+                if (node.isEnabled) score += 5
+
+                if (score > bestScore) {
+                    bestScore = score
+                    best = node
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+
+        walk(root)
+        return best
+    }
+
+    private fun collectEditableNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {
+        if (node == null || !node.isVisibleToUser) return
+        if (isNodeEditable(node)) {
+            out.add(node)
+        }
+        for (i in 0 until node.childCount) {
+            collectEditableNodes(node.getChild(i), out)
+        }
+    }
+
+    private fun isNodeEditable(node: AccessibilityNodeInfo): Boolean {
+        val cls = node.className?.toString().orEmpty()
+        return node.isEditable ||
+            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } ||
+            cls.contains("EditText", ignoreCase = true) ||
+            cls.contains("AutoCompleteTextView", ignoreCase = true)
+    }
+
+    private fun clearNodeText(node: AccessibilityNodeInfo) {
+        val clearArgs = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        }
+        val cleared = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
+        if (!cleared && !node.text.isNullOrEmpty()) {
+            selectAllNodeText(node)
+            node.performAction(AccessibilityNodeInfo.ACTION_CUT)
+        }
+    }
+
+    private fun selectAllNodeText(node: AccessibilityNodeInfo) {
+        val len = node.text?.length ?: 0
+        if (len > 0) {
+            val selArgs = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+        }
+    }
+
+    private fun setClipboardText(text: String): Boolean {
+        val ok = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        val mainHandler = Handler(Looper.getMainLooper())
+        val task = Runnable {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis_input", text))
+                ok.set(true)
+            }
+            latch.countDown()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+            latch.await(1, TimeUnit.SECONDS)
+        }
+        return ok.get()
+    }
+
+    private fun dispatchTapGesture(
+        service: JarvisAccessibilityService,
+        cx: Float,
+        cy: Float,
+        durationMs: Long
+    ): Boolean {
+        val path = Path().apply { moveTo(cx, cy) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+            .build()
+        val latch = CountDownLatch(1)
+        val completed = AtomicBoolean(false)
+        val dispatched = service.dispatchGesture(
+            gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    completed.set(true)
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            },
+            null
+        )
+        if (!dispatched) return false
+        latch.await(durationMs + 400L, TimeUnit.MILLISECONDS)
+        return completed.get() || dispatched
     }
 
     private fun performScroll(
@@ -488,21 +821,19 @@ class ScreenInspector(private val context: Context) {
         return service.dispatchGesture(gesture, null, null)
     }
 
-    private fun findMatchingNode(
-        node: AccessibilityNodeInfo?,
-        target: InspectedElement
-    ): AccessibilityNodeInfo? {
-        if (node == null) return null
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect == target.bounds) {
-            return node
+    private fun extractNodeLabel(node: AccessibilityNodeInfo): String {
+        val rawText = node.text?.toString().orEmpty()
+        val rawDesc = node.contentDescription?.toString().orEmpty()
+        val rawHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString().orEmpty()
+        } else {
+            ""
         }
-        for (i in 0 until node.childCount) {
-            val found = findMatchingNode(node.getChild(i), target)
-            if (found != null) return found
-        }
-        return null
+        return rawText.ifBlank { rawDesc }.ifBlank { rawHint }
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
 
     private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -529,7 +860,7 @@ class ScreenInspector(private val context: Context) {
             result = runCatching { block() }.getOrNull()
             latch.countDown()
         }
-        latch.await(2, TimeUnit.SECONDS)
+        latch.await(3, TimeUnit.SECONDS)
         return result
     }
 
@@ -564,14 +895,16 @@ class ScreenInspector(private val context: Context) {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(pkg.toByteArray())
         for (el in elements.take(MAX_ELEMENTS)) {
-            val line = "|${el.label}:${el.bounds.left / 16},${el.bounds.top / 16},${el.bounds.right / 16},${el.bounds.bottom / 16}"
+            val line = "|${el.role}:${el.label}:${el.bounds.left / 16},${el.bounds.top / 16},${el.bounds.right / 16},${el.bounds.bottom / 16}"
             digest.update(line.toByteArray())
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun labelsMatch(expected: String, provided: String): Boolean {
-        return expected.trim().equals(provided.trim(), ignoreCase = true)
+        val a = expected.replace(Regex("""\s+"""), " ").trim()
+        val b = provided.replace(Regex("""\s+"""), " ").trim()
+        return a.equals(b, ignoreCase = true)
     }
 
     private fun inferRole(
@@ -592,13 +925,13 @@ class ScreenInspector(private val context: Context) {
         }
     }
 
-    private fun buildFlags(node: AccessibilityNodeInfo): String {
+    private fun buildFlags(node: AccessibilityNodeInfo, editable: Boolean): String {
         val flags = ArrayList<String>(4)
         if (!node.isEnabled) flags.add("disabled")
         if (node.isCheckable) {
             flags.add(if (node.isChecked) "checked" else "unchecked")
         }
-        if (node.isEditable) flags.add("editable")
+        if (editable) flags.add("editable")
         if (node.isFocused) flags.add("focused")
         return flags.joinToString(",")
     }
@@ -637,6 +970,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     companion object {
-        private const val MAX_ELEMENTS = 60
+        private const val MAX_RAW_ELEMENTS = 220
+        private const val MAX_ELEMENTS = 100
     }
 }
