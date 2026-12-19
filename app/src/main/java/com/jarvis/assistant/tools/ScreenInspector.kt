@@ -197,7 +197,8 @@ class ScreenInspector(private val context: Context) {
 
         val acted = runOnServiceThread(service) {
             when (key.lowercase().trim()) {
-                "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                "back", "backward", "previous" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                "forward", "next" -> performForwardAction(service)
                 "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                 "recents" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
                 "notifications" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
@@ -788,6 +789,35 @@ class ScreenInspector(private val context: Context) {
         if (!dispatched) return false
         latch.await(durationMs + 400L, TimeUnit.MILLISECONDS)
         return completed.get() || dispatched
+    }
+
+    private fun performForwardAction(service: JarvisAccessibilityService): Boolean {
+        val root = service.rootInActiveWindow
+        if (root != null) {
+            // Try clicking a visible Forward / Next button first (browsers, readers, installers).
+            val forwardNode = findNodeByLabelContains(root, listOf("forward", "go forward", "next"))
+            if (forwardNode != null && forwardNode.isEnabled && forwardNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
+        }
+        // Fallback: right-to-left swipe gesture to move forward across pages/tabs/screens.
+        return performScroll(service, "right", "page")
+    }
+
+    private fun findNodeByLabelContains(
+        node: AccessibilityNodeInfo?,
+        keywords: List<String>
+    ): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val label = extractNodeLabel(node).lowercase()
+        if (label.isNotEmpty() && node.isClickable && keywords.any { label == it || label.contains(it) }) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val found = findNodeByLabelContains(node.getChild(i), keywords)
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun performScroll(

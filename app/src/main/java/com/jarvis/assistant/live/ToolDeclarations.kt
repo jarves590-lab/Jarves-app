@@ -58,7 +58,11 @@ object ToolDeclarations {
                     "press_key",
                     "Press a global navigation or IME key.",
                     props = mapOf(
-                        "key" to prop("string", "Key name", listOf("back", "home", "recents", "notifications", "enter"))
+                        "key" to prop(
+                            "string",
+                            "Key name",
+                            listOf("back", "backward", "forward", "home", "recents", "notifications", "enter")
+                        )
                     ),
                     required = listOf("key")
                 )
