@@ -2,6 +2,7 @@ package com.jarvis.assistant.live
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import com.google.gson.JsonObject
 import com.jarvis.assistant.audio.AudioSessionRouter
 import com.jarvis.assistant.audio.ChimePlayer
@@ -48,9 +49,12 @@ class LiveVoiceSession(
         },
         onPlaybackStateChanged = { playing ->
             if (playing) {
+                logEvent("TTS_START")
                 markActivity()
+                awaitingResponseSinceMs = 0L
                 updateState(OrbState.SPEAKING)
             } else if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
+                logEvent("TTS_END")
                 markActivity()
                 updateState(OrbState.LISTENING)
             }
@@ -88,6 +92,22 @@ class LiveVoiceSession(
     private var sessionFeaturesEnabled = true
     @Volatile
     private var preSetupFailures = 0
+    @Volatile
+    private var consecutiveSendFailures = 0
+    @Volatile
+    private var vadSpeaking = false
+    @Volatile
+    private var lastSpeechActiveMs = 0L
+    @Volatile
+    private var awaitingResponseSinceMs = 0L
+    @Volatile
+    private var lastServerEventMs = 0L
+    @Volatile
+    private var silenceMutedLogged = false
+    @Volatile
+    private var wakeAckJob: Job? = null
+    @Volatile
+    private var healthWatchJob: Job? = null
     private val greetedCaller = AtomicBoolean(false)
     private val greetedOnStart = AtomicBoolean(false)
 
@@ -115,14 +135,19 @@ class LiveVoiceSession(
             ChimePlayer.playConnectChime()
         }
         pcmPlayer.start(useMediaOutput = isBusyCallMode)
-        updateState(OrbState.LISTENING)
+        // Single source of truth: show THINKING until setupCompleted confirms live socket readiness.
+        updateState(OrbState.THINKING)
         markActivity()
-        // Open an initial grace window when a session starts so the very first command
-        // after tapping the orb or waking Jarvis is always heard immediately.
         ownerVerifiedUntilMs = SystemClock.elapsedRealtime() + OWNER_GRACE_WINDOW_MS
+        consecutiveSendFailures = 0
+        vadSpeaking = false
+        awaitingResponseSinceMs = 0L
+        lastServerEventMs = SystemClock.elapsedRealtime()
+        silenceMutedLogged = false
 
         // Start WebSocket handshake immediately in parallel with mic startup.
         connectSocket(apiKey)
+        startHealthWatchdog()
 
         val micStarted = micRecorder.start(
             preferPlainMic = isBusyCallMode,
@@ -141,11 +166,25 @@ class LiveVoiceSession(
             },
             onLevel = { level ->
                 lastMicLevel = level
+                val now = SystemClock.elapsedRealtime()
                 if (level > SPEECH_ACTIVITY_THRESHOLD) {
-                    val locked = prefs.isVoiceLockEnabled() && prefs.getVoiceprint() != null
-                    if (!locked || SystemClock.elapsedRealtime() <= ownerVerifiedUntilMs) {
-                        markActivity()
+                    if (silenceMutedLogged) {
+                        silenceMutedLogged = false
+                        logEvent("UNMUTE: speech detected after extended silence")
                     }
+                    lastSpeechActiveMs = now
+                    if (!vadSpeaking && currentState != OrbState.SPEAKING) {
+                        vadSpeaking = true
+                        logEvent("VAD_START")
+                    }
+                    markActivity()
+                } else if (vadSpeaking && now - lastSpeechActiveMs >= VAD_END_SILENCE_MS) {
+                    vadSpeaking = false
+                    awaitingResponseSinceMs = now
+                    logEvent("VAD_END -> LLM_REQUEST")
+                } else if (!silenceMutedLogged && now - lastSpeechActiveMs >= EXTENDED_SILENCE_LOG_MS && currentState == OrbState.LISTENING) {
+                    silenceMutedLogged = true
+                    logEvent("MUTE: extended silence (>12s)")
                 }
                 if (currentState == OrbState.LISTENING) {
                     onAudioLevel(level)
@@ -239,11 +278,20 @@ class LiveVoiceSession(
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {
                     if (!active.get()) return
+                    lastServerEventMs = SystemClock.elapsedRealtime()
+                    if (awaitingResponseSinceMs != 0L) {
+                        logEvent("LLM_RESPONSE: audio started")
+                        awaitingResponseSinceMs = 0L
+                    }
+                    wakeAckJob?.cancel()
                     markActivity()
                     pcmPlayer.enqueue(pcmBytes)
                 }
 
                 override fun onInterrupted() {
+                    lastServerEventMs = SystemClock.elapsedRealtime()
+                    awaitingResponseSinceMs = 0L
+                    wakeAckJob?.cancel()
                     markActivity()
                     pcmPlayer.interrupt()
                     if (pendingVoiceReconnect.getAndSet(false)) {
@@ -256,6 +304,9 @@ class LiveVoiceSession(
                 }
 
                 override fun onTurnComplete() {
+                    lastServerEventMs = SystemClock.elapsedRealtime()
+                    awaitingResponseSinceMs = 0L
+                    wakeAckJob?.cancel()
                     markActivity()
                     reconnectCount = 0
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -270,7 +321,31 @@ class LiveVoiceSession(
                 }
 
                 override fun onInputTranscription(text: String) {
+                    val cleaned = text.trim()
+                    if (cleaned.isEmpty()) return
+                    lastServerEventMs = SystemClock.elapsedRealtime()
                     markActivity()
+                    logEvent("STT_FINAL: $cleaned")
+
+                    val normalized = cleaned.lowercase()
+                        .replace(Regex("[^a-z0-9\\s]"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    val isWakeOnly = normalized in setOf("hey jarvis", "ok jarvis", "jarvis", "hi jarvis", "hello jarvis")
+                    if (isWakeOnly) {
+                        logEvent("WAKE_WORD_HIT (active session): '$normalized'")
+                        wakeAckJob?.cancel()
+                        wakeAckJob = scope.launch {
+                            delay(2_200L)
+                            // If server stayed silent after standalone "Hey Jarvis" in an active call, force a reply.
+                            if (active.get() && setupCompleted && !pcmPlayer.isPlaying() && !toolRunning.get()) {
+                                logEvent("TIMEOUT_RESET: forcing active wake-word ack")
+                                client?.sendClientUserText(
+                                    "The user just said 'Hey Jarvis' to check you are still listening. Respond immediately with a short warm acknowledgement (like 'হ্যাঁ, বলো!' or 'Yes, I'm listening!')."
+                                )
+                            }
+                        }
+                    }
                 }
 
                 override fun onToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
@@ -408,10 +483,36 @@ class LiveVoiceSession(
 
     private fun reconnectQuietly() {
         val apiKey = prefs.getApiKey() ?: return
+        logEvent("RECONNECT: re-establishing live WebSocket")
+        updateState(OrbState.THINKING)
+        awaitingResponseSinceMs = 0L
+        consecutiveSendFailures = 0
+        vadSpeaking = false
         client?.close(1000, "reconnect")
         client = null
-        if (active.get()) {
+        if (active.get() && !userStopped.get()) {
             connectSocket(apiKey)
+        }
+    }
+
+    private fun startHealthWatchdog() {
+        healthWatchJob?.cancel()
+        healthWatchJob = scope.launch {
+            while (isActive && active.get() && !userStopped.get()) {
+                delay(1_000L)
+                val now = SystemClock.elapsedRealtime()
+                val waitingSince = awaitingResponseSinceMs
+                if (setupCompleted &&
+                    !toolRunning.get() &&
+                    !pcmPlayer.isPlaying() &&
+                    waitingSince > 0L &&
+                    now - waitingSince >= TURN_RESPONSE_TIMEOUT_MS
+                ) {
+                    logEvent("TIMEOUT_RESET: no response ${TURN_RESPONSE_TIMEOUT_MS}ms after VAD_END -> reconnecting")
+                    awaitingResponseSinceMs = 0L
+                    reconnectQuietly()
+                }
+            }
         }
     }
 
@@ -419,6 +520,10 @@ class LiveVoiceSession(
         if (!active.getAndSet(false)) return
         silenceWatchJob?.cancel()
         silenceWatchJob = null
+        healthWatchJob?.cancel()
+        healthWatchJob = null
+        wakeAckJob?.cancel()
+        wakeAckJob = null
         resumptionHandle = null
         synchronized(pendingSetupLock) { pendingSetupAudio.clear() }
         runCatching { client?.close(1000, "session_end") }
@@ -436,8 +541,22 @@ class LiveVoiceSession(
     private fun forwardChunkIfOwner(pcm: ByteArray) {
         // Owner voiceprint lock is enforced strictly at wake-up (WakeWordEngine) and on
         // manual unlocked taps. Once a live session is active, always stream audio smoothly
-        // so Jarvis NEVER goes deaf after a quiet pause in the middle of a conversation.
-        client?.sendAudioChunk(pcm)
+        // and immediately detect dead/dropped WebSockets via send() return value.
+        val sent = client?.sendAudioChunk(pcm) ?: false
+        if (sent) {
+            consecutiveSendFailures = 0
+        } else if (setupCompleted) {
+            consecutiveSendFailures++
+            if (consecutiveSendFailures >= MAX_SEND_FAILURES) {
+                consecutiveSendFailures = 0
+                logEvent("RECONNECT: sendAudioChunk failed $MAX_SEND_FAILURES times (dead socket)")
+                reconnectQuietly()
+            }
+        }
+    }
+
+    private fun logEvent(msg: String) {
+        Log.i("JarvisVoice", "[${SystemClock.elapsedRealtime()}] $msg")
     }
 
     private fun markActivity() {
@@ -454,5 +573,9 @@ class LiveVoiceSession(
         private const val OWNER_GRACE_WINDOW_MS = 12_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
+        private const val VAD_END_SILENCE_MS = 900L
+        private const val EXTENDED_SILENCE_LOG_MS = 12_000L
+        private const val TURN_RESPONSE_TIMEOUT_MS = 8_000L
+        private const val MAX_SEND_FAILURES = 3
     }
 }

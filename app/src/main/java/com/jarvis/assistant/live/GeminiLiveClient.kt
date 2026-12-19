@@ -100,7 +100,8 @@ class GeminiLiveClient(
         })
     }
 
-    fun sendAudioChunk(pcmBytes: ByteArray) {
+    fun sendAudioChunk(pcmBytes: ByteArray): Boolean {
+        val ws = webSocket ?: return false
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
         val audio = JsonObject().apply {
             addProperty("mimeType", "audio/pcm;rate=16000")
@@ -112,7 +113,7 @@ class GeminiLiveClient(
         val root = JsonObject().apply {
             add("realtimeInput", realtimeInput)
         }
-        webSocket?.send(gson.toJson(root))
+        return runCatching { ws.send(gson.toJson(root)) }.getOrDefault(false)
     }
 
     /**

@@ -110,25 +110,38 @@ class MicRecorder {
                 }
                 consecutiveErrorReads = 0
 
-                // Auto-recover if Android HAL returns pure digital zeros (silenced mic).
+                // Auto-recover if Android HAL returns pure digital zeros (silenced/muted mic).
+                // Reset recovery state whenever real signal resumes so repeated mute/unmute cycles recover every time.
                 if (isAllDigitalZero(buffer, read)) {
                     consecutiveZeroChunks++
+                    if (consecutiveZeroChunks == 15) {
+                        android.util.Log.i("JarvisVoice", "MUTE: digital zero audio detected from HAL")
+                    }
                     if (consecutiveZeroChunks >= 120 && !switchedToMicFallback) {
                         switchedToMicFallback = true
                         consecutiveZeroChunks = 0
                         val fallback = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                            ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
                         if (fallback != null) {
                             runCatching { activeRecord.stop() }
                             runCatching { activeRecord.release() }
                             activeRecord = fallback
                             audioRecord = fallback
+                            enableAudioEffects(fallback.audioSessionId)
                             hpPrevX = 0f
                             hpPrevY = 0f
+                            noiseFloor = 0.008f
+                            android.util.Log.i("JarvisVoice", "RECONNECT: reopened AudioRecord on MIC fallback")
                             continue
                         }
                     }
                 } else {
+                    if (consecutiveZeroChunks >= 15) {
+                        android.util.Log.i("JarvisVoice", "UNMUTE: audio signal resumed after zero-byte silence")
+                        noiseFloor = 0.008f
+                    }
                     consecutiveZeroChunks = 0
+                    switchedToMicFallback = false
                 }
 
                 // 1) High-pass filter strips low-frequency fan, AC, wind, and traffic rumble.

@@ -151,6 +151,12 @@ class PcmPlayer(
     }
 
     private fun writeChunk(audioTrack: AudioTrack, chunk: AudioChunk) {
+        // Ensure AudioTrack is actively playing (recovers if paused after long mute / focus shift).
+        if (audioTrack.state == AudioTrack.STATE_INITIALIZED &&
+            audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING
+        ) {
+            runCatching { audioTrack.play() }
+        }
         var offset = 0
         val data = chunk.pcm
         while (offset < data.size && running.get() && chunk.generation == generation.get()) {
