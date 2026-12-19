@@ -23,6 +23,8 @@ class JarvisAccessibilityService : AccessibilityService() {
     private var serviceHandler: Handler? = null
     var actionOverlay: ActionOverlay? = null
         private set
+    var statusOrbOverlay: StatusOrbOverlay? = null
+        private set
 
     @Volatile
     var currentPackageName: String = ""
@@ -41,6 +43,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         handlerThread = thread
         serviceHandler = Handler(thread.looper)
         actionOverlay = ActionOverlay(this)
+        statusOrbOverlay = StatusOrbOverlay(this)
         instance = this
         // Capture current foreground app immediately when monitoring starts.
         serviceHandler?.post {
@@ -281,6 +284,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         super.onDestroy()
         actionOverlay?.clear()
         actionOverlay = null
+        statusOrbOverlay?.clear()
+        statusOrbOverlay = null
         if (instance === this) {
             instance = null
         }

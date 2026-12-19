@@ -190,6 +190,7 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
+            updateFloatingStatusOrb(OrbState.STANDBY, false)
         }
     }
 
@@ -306,10 +307,14 @@ class JarvisController private constructor(context: Context) {
             toolDispatcher = toolDispatcher,
             bypassVoiceLock = isBusyCall,
             isBusyCallMode = isBusyCall,
-            onStateChanged = { state -> _orbState.value = state },
+            onStateChanged = { state ->
+                _orbState.value = state
+                updateFloatingStatusOrb(state, _phoneTaskRunning.value)
+            },
             onAudioLevel = { level -> _audioLevel.value = level },
             onPhoneTaskRunning = { running ->
                 _phoneTaskRunning.value = running
+                updateFloatingStatusOrb(_orbState.value, running)
                 if (prefs.isWakeWordEnabled()) {
                     JarvisForegroundService.updateNotificationState(appContext, taskRunning = running)
                 }
@@ -327,6 +332,7 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
+            updateFloatingStatusOrb(OrbState.STANDBY, false)
             val shouldWakeListen = !fullLeaveRequested &&
                 (prefs.isWakeWordEnabled() || wakeRequiredAfterPause) &&
                 hasRecordAudioPermission()
@@ -341,6 +347,14 @@ class JarvisController private constructor(context: Context) {
                 appContext.stopService(Intent(appContext, JarvisForegroundService::class.java))
             }
         }
+    }
+
+    private fun updateFloatingStatusOrb(state: OrbState, taskRunning: Boolean) {
+        val show = state == OrbState.THINKING || taskRunning
+        JarvisAccessibilityService.instance?.statusOrbOverlay?.setVisible(
+            visible = show,
+            isWorking = taskRunning || state == OrbState.THINKING
+        )
     }
 
     private fun showTransientError(message: String) {
