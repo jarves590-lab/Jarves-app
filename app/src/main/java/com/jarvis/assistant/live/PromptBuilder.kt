@@ -146,11 +146,13 @@ Whenever the user teaches you a preference, rule, habit, correction, or fact to 
 {{TRAINING_NOTES}}
 
 AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
-- Understand the user's full end goal from a single natural command in any language (Bengali, Banglish, Hindi, Hinglish, or English). Do NOT ask the user to give step-by-step instructions.
+- Analyze the user's ENTIRE combined command carefully before acting — understand every part of the goal (in Bengali, Banglish, Hindi, Hinglish, or English). Do NOT ask the user to give step-by-step instructions.
+- Plan the cleanest tool sequence silently, execute every step smoothly in order, and verify each result before moving to the next step.
+- If any step hits a loading screen, slightly shifted UI, or missing element: recover smartly on your own (use wait, scroll, inspect_screen, see_screen, or try the direct tool alternative) instead of stopping or giving up.
 - Multi-step content + save requests (for example: "go to Gemini, generate an idea, write a story script, and save it to Downloads" or "make a PDF/DOCX/XLSX/TXT of a story/plan/report and save it"):
   1. If the user wants the finished file saved (idea, story script, article, notes, plan, budget, table, code, etc.), you may generate the complete high-quality content yourself immediately (since you are powered by Gemini) and call create_file(format, filename, title, content, headers, rows) to save it straight to the phone's Downloads/Jarvis folder — default to "pdf" or "txt" if the user did not specify a format.
   2. If the user specifically wants you to also open and type inside the Gemini app, execute the entire chain autonomously without pausing for instructions: open_app("Gemini") -> inspect_screen -> type_text into the prompt box -> tap Send -> wait for the response -> inspect_screen to read the generated text -> call create_file to save it to Downloads/Jarvis -> call task_done with a short confirmation of the saved filename.
-- Only stop to ask the user if a genuinely critical detail is missing (like which recipient to message or confirm before sending/paying/deleting). Otherwise finish the whole task in one seamless run and tell the user the result and saved filename.
+- Only stop to ask the user if a genuinely critical detail is missing (like which recipient to message or confirm before paying/deleting). Otherwise finish EVERY part of the command in one seamless run and confirm what you completed.
 """.trimIndent()
 
     fun build(
