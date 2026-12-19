@@ -53,12 +53,14 @@ class PcmPlayer(
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .build()
 
+        // Larger smooth streaming buffer (~400 ms min) avoids buffer underruns/choppiness over Wi-Fi/mobile jitter.
+        val smoothBufferSize = maxOf(minBuf * 4, SAMPLE_RATE * 2 * 400 / 1000)
+
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(smoothBufferSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
 
         audioTrack.play()
@@ -67,9 +69,30 @@ class PcmPlayer(
 
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val preBuffer = ArrayList<AudioChunk>(8)
+            var preBufferBytes = 0
+            var preBufferStartMs = 0L
+
             while (running.get()) {
-                val chunk = queue.poll(50, TimeUnit.MILLISECONDS)
+                val chunk = queue.poll(40, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
+                    if (preBuffer.isNotEmpty()) {
+                        val waited = System.currentTimeMillis() - preBufferStartMs
+                        if (waited >= PREBUFFER_MAX_WAIT_MS) {
+                            if (!activelyWriting.getAndSet(true)) {
+                                onPlaybackStateChanged(true)
+                            }
+                            for (buffered in preBuffer) {
+                                if (!running.get()) break
+                                if (buffered.generation != generation.get()) continue
+                                onLevel(computeRmsLevel(buffered.pcm))
+                                writeChunk(audioTrack, buffered)
+                            }
+                            preBuffer.clear()
+                            preBufferBytes = 0
+                        }
+                        continue
+                    }
                     if (activelyWriting.getAndSet(false)) {
                         lastAudioEndMs.set(System.currentTimeMillis())
                         onLevel(0f)
@@ -80,8 +103,28 @@ class PcmPlayer(
                 if (chunk.generation != generation.get()) {
                     continue
                 }
-                if (!activelyWriting.getAndSet(true)) {
+                if (!activelyWriting.get()) {
+                    // Brief jitter pre-buffer (~100 ms) so initial playback never stutters.
+                    if (preBuffer.isEmpty()) {
+                        preBufferStartMs = System.currentTimeMillis()
+                    }
+                    preBuffer.add(chunk)
+                    preBufferBytes += chunk.pcm.size
+                    val waited = System.currentTimeMillis() - preBufferStartMs
+                    if (preBufferBytes < PREBUFFER_TARGET_BYTES && waited < PREBUFFER_MAX_WAIT_MS) {
+                        continue
+                    }
+                    activelyWriting.set(true)
                     onPlaybackStateChanged(true)
+                    for (buffered in preBuffer) {
+                        if (!running.get()) break
+                        if (buffered.generation != generation.get()) continue
+                        onLevel(computeRmsLevel(buffered.pcm))
+                        writeChunk(audioTrack, buffered)
+                    }
+                    preBuffer.clear()
+                    preBufferBytes = 0
+                    continue
                 }
                 onLevel(computeRmsLevel(chunk.pcm))
                 writeChunk(audioTrack, chunk)
@@ -186,5 +229,7 @@ class PcmPlayer(
 
     companion object {
         const val SAMPLE_RATE = 24_000
+        private const val PREBUFFER_TARGET_BYTES = SAMPLE_RATE * 2 / 10 // ~100 ms @ 24 kHz mono 16-bit
+        private const val PREBUFFER_MAX_WAIT_MS = 140L
     }
 }
