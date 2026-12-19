@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Accessibility service backing ScreenInspector and screen-control tools on a dedicated HandlerThread.
@@ -25,6 +26,9 @@ class JarvisAccessibilityService : AccessibilityService() {
     @Volatile
     var lastScreenChangeMs: Long = 0L
         private set
+
+    @Volatile
+    private var lastVoipAutoAnswerMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -54,7 +58,80 @@ class JarvisAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
             lastScreenChangeMs = System.currentTimeMillis()
+            maybeAutoAnswerVoipCall(pkg)
         }
+    }
+
+    /**
+     * While Busy Call Mode is enabled, automatically answers incoming WhatsApp, Messenger,
+     * Telegram, IMO, or Instagram calls when a verified incoming-call screen appears.
+     */
+    private fun maybeAutoAnswerVoipCall(pkg: String?) {
+        if (pkg.isNullOrBlank() || pkg !in VOIP_CALL_PACKAGES) return
+        val controller = JarvisController.getInstance(applicationContext)
+        if (!controller.prefs.isBusyCallModeEnabled()) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastVoipAutoAnswerMs < VOIP_ANSWER_COOLDOWN_MS) return
+
+        serviceHandler?.post {
+            runCatching {
+                val root = rootInActiveWindow ?: return@post
+                if (root.packageName?.toString() !in VOIP_CALL_PACKAGES) return@post
+
+                // Collect visible text/descriptions to confirm this is genuinely an incoming call screen.
+                val hasRingingCue = treeContainsAny(root, INCOMING_CALL_CUES)
+                if (!hasRingingCue) return@post
+
+                val answerBtn = findAnswerButton(root) ?: return@post
+                if (!answerBtn.isEnabled) return@post
+
+                val clicked = answerBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (clicked) {
+                    lastVoipAutoAnswerMs = System.currentTimeMillis()
+                    controller.onVoipCallAnsweredWhileBusy()
+                }
+            }
+        }
+    }
+
+    private fun treeContainsAny(node: AccessibilityNodeInfo?, keywords: List<String>): Boolean {
+        if (node == null || !node.isVisibleToUser) return false
+        val txt = node.text?.toString()?.lowercase().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+        if (keywords.any { txt.contains(it) || desc.contains(it) }) return true
+        for (i in 0 until node.childCount) {
+            if (treeContainsAny(node.getChild(i), keywords)) return true
+        }
+        return false
+    }
+
+    private fun findAnswerButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+
+        val matchesAnswer = ANSWER_BUTTON_LABELS.any { label ->
+            txt == label || desc == label || desc.startsWith("$label ")
+        } || id.endsWith(":id/answer_btn") || id.endsWith(":id/accept_call_button") || id.endsWith(":id/call_answer_btn")
+
+        if (matchesAnswer) {
+            var cur: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (cur != null && depth < 3) {
+                if (cur.isClickable) return cur
+                cur = cur.parent
+                depth++
+            }
+            return node
+        }
+
+        for (i in 0 until node.childCount) {
+            val found = findAnswerButton(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     override fun onInterrupt() {
@@ -79,6 +156,37 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: JarvisAccessibilityService? = null
             private set
+
+        private val VOIP_CALL_PACKAGES = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.facebook.orca",
+            "com.facebook.mlite",
+            "org.telegram.messenger",
+            "com.imo.android.imoim",
+            "com.instagram.android"
+        )
+
+        private val INCOMING_CALL_CUES = listOf(
+            "incoming",
+            "voice call",
+            "video call",
+            "audio call",
+            "decline",
+            "reject",
+            "is calling"
+        )
+
+        private val ANSWER_BUTTON_LABELS = listOf(
+            "answer",
+            "accept",
+            "pick up",
+            "receive",
+            "answer call",
+            "accept call"
+        )
+
+        private const val VOIP_ANSWER_COOLDOWN_MS = 10_000L
 
         fun isEnabled(context: Context): Boolean {
             if (instance != null) return true

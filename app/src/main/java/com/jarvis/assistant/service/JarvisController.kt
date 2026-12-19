@@ -230,6 +230,21 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    fun onVoipCallAnsweredWhileBusy() {
+        if (!prefs.isBusyCallModeEnabled()) return
+        scope.launch {
+            delay(1_000L) // Let WhatsApp/Messenger connect audio before turning on speakerphone.
+            enableSpeakerphoneForCall()
+            busyCallSessionActive = true
+            micExecutor.execute {
+                wakeWordEngine.stopSync()
+                if (activeSession == null && hasRecordAudioPermission() && !prefs.getApiKey().isNullOrBlank()) {
+                    startLiveSessionInternal(isBusyCall = true)
+                }
+            }
+        }
+    }
+
     fun onCallEndedWhileBusy() {
         if (!busyCallSessionActive) return
         busyCallSessionActive = false
