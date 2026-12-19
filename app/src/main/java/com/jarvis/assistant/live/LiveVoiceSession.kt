@@ -82,6 +82,7 @@ class LiveVoiceSession(
     private var setupCompleted = false
     @Volatile
     private var resumptionHandle: String? = null
+    private val greetedCaller = AtomicBoolean(false)
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -89,6 +90,7 @@ class LiveVoiceSession(
     fun start() {
         if (!active.compareAndSet(false, true)) return
         userStopped.set(false)
+        greetedCaller.set(false)
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onError("add your api key in settings")
@@ -195,6 +197,13 @@ class LiveVoiceSession(
                     for (chunk in buffered) {
                         if (!active.get()) break
                         forwardChunkIfOwner(chunk)
+                    }
+                    // On an auto-answered Busy Call, speak FIRST immediately so the caller
+                    // never hears awkward silence waiting for someone to talk.
+                    if (isBusyCallMode && greetedCaller.compareAndSet(false, true)) {
+                        newClient.sendClientUserText(
+                            "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner (for example: 'Hello, ami ekhon ektu busy achi... bolo ki dorkar?'), ask how you can help, and listen carefully."
+                        )
                     }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)

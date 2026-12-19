@@ -265,6 +265,17 @@ class JarvisController private constructor(context: Context) {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = true
             }
+            // Ensure media volume is loud enough on speakerphone for the caller to hear Jarvis.
+            val maxMedia = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val targetMedia = (maxMedia * 0.85f).toInt().coerceAtLeast(1)
+            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) < targetMedia) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMedia, 0)
+            }
+            val maxCall = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            val targetCall = (maxCall * 0.85f).toInt().coerceAtLeast(1)
+            if (am.getStreamVolume(AudioManager.STREAM_VOICE_CALL) < targetCall) {
+                am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetCall, 0)
+            }
         }
     }
 
