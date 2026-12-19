@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
 import android.os.PowerManager
+import android.util.Log
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
@@ -34,11 +35,14 @@ class ToolDispatcher(
     private val screenInspector = ScreenInspector(appContext)
     private val directTools = DirectTools(appContext)
     private val fileTools = FileTools(appContext)
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newCachedThreadPool { r ->
+        Thread(r, "JarvisToolWorker").apply { isDaemon = true }
+    }
 
     private val cancelled = AtomicBoolean(false)
     private var stepsUsed = 0
     private var lastActionSignature = ""
+    private var lastActionAtMs = 0L
     private var repeatCount = 0
 
     private val auditLog = ArrayDeque<AuditEntry>(MAX_AUDIT_ENTRIES)
@@ -47,6 +51,7 @@ class ToolDispatcher(
         cancelled.set(false)
         stepsUsed = 0
         lastActionSignature = ""
+        lastActionAtMs = 0L
         repeatCount = 0
     }
 
@@ -90,13 +95,21 @@ class ToolDispatcher(
             )
         }
 
-        // Reset repeat guard automatically on wait/inspect_screen, and allow up to 6 repeated
-        // actions (e.g. scrolling long lists or tapping Next multiple times).
+        val nowMs = System.currentTimeMillis()
+        // Reset repeat guard if >3s passed since last identical action (allows legitimate repeated commands),
+        // or on wait/inspect_screen/scroll.
         val actionSig = buildRepeatSignature(name, args)
-        if (actionSig == lastActionSignature && name != "wait" && name != "inspect_screen" && name != "scroll") {
+        if (actionSig == lastActionSignature &&
+            nowMs - lastActionAtMs < 3_000L &&
+            name != "wait" &&
+            name != "inspect_screen" &&
+            name != "scroll"
+        ) {
             repeatCount++
             if (repeatCount >= 6) {
                 repeatCount = 0
+                lastActionSignature = ""
+                qaLog("TIMEOUT/ERROR: tool=$name reason=stuck_repeat")
                 return recordAndReturn(
                     name,
                     fail("stuck", "Repeated the same action 6 times with no progress. Try a different approach.")
@@ -106,25 +119,40 @@ class ToolDispatcher(
             lastActionSignature = actionSig
             repeatCount = 1
         }
+        lastActionAtMs = nowMs
 
         if (name != "task_done") {
             stepsUsed++
         }
 
-        val timeoutSec = if (name == "create_file") FILE_TOOL_TIMEOUT_SECONDS else TOOL_TIMEOUT_SECONDS
+        qaLog("ROUTE_SELECTED: tool=$name step=$stepsUsed")
+        qaLog("PARAMS_EXTRACTED: tool=$name $actionSig")
+
+        val timeoutSec = when (name) {
+            "create_file", "create_workflow_json", "see_screen", "export_memory", "import_memory" -> FILE_TOOL_TIMEOUT_SECONDS
+            else -> TOOL_TIMEOUT_SECONDS
+        }
         val future = executor.submit(Callable { executeTool(name, args) })
         val result = try {
             showOverlayForCommand(name, args)
+            qaLog("EXEC_STEP: tool=$name timeout=${timeoutSec}s")
             future.get(timeoutSec, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
             future.cancel(true)
+            lastActionSignature = ""
+            repeatCount = 0
+            qaLog("TIMEOUT/ERROR: tool=$name timeout=${timeoutSec}s")
             fail("timeout", "Tool '$name' timed out after $timeoutSec seconds.")
         } catch (t: Throwable) {
+            lastActionSignature = ""
+            repeatCount = 0
+            qaLog("TIMEOUT/ERROR: tool=$name error=${t.message}")
             fail("tool_error", t.message ?: "Tool execution failed.")
         }
 
         // Show completion pill for file creation or task done.
         val ok = result.get("ok")?.asBoolean ?: false
+        qaLog("FINAL_STATE: tool=$name ok=$ok")
         if (name == "create_file") {
             val fname = result.get("filename")?.asString.orEmpty()
             val msg = if (ok && fname.isNotEmpty()) "saved: $fname" else "file failed"
@@ -232,27 +260,31 @@ class ToolDispatcher(
             "read_clipboard" -> directTools.readClipboard()
             "copy_to_clipboard" -> directTools.copyToClipboard(args.str("text"))
             "save_routine" -> {
-                val okSaved = prefs.saveRoutine(args.str("name"), args.str("instructions"))
+                val rName = args.str("name")
+                val okSaved = prefs.saveRoutine(rName, args.str("instructions"))
                 if (okSaved) {
+                    qaLog("MEMORY_SAVED: routine='$rName'")
                     JsonObject().apply {
                         addProperty("ok", true)
-                        addProperty("message", "Routine '${args.str("name")}' saved.")
+                        addProperty("message", "Routine '$rName' saved and will override defaults when triggered.")
                     }
                 } else {
                     fail("invalid_routine", "Routine name and instructions are required.")
                 }
             }
             "run_routine" -> {
-                val steps = prefs.getRoutine(args.str("name"))
+                val rName = args.str("name")
+                val steps = prefs.getRoutine(rName)
                 if (steps != null) {
+                    qaLog("MEMORY_HIT: routine='$rName'")
                     JsonObject().apply {
                         addProperty("ok", true)
-                        addProperty("routine", args.str("name"))
+                        addProperty("routine", rName)
                         addProperty("instructions", steps)
-                        addProperty("message", "Execute these routine steps now: $steps")
+                        addProperty("message", "Execute these exact saved steps in order now with zero extra questions: $steps")
                     }
                 } else {
-                    fail("routine_not_found", "No saved routine matching '${args.str("name")}'.")
+                    fail("routine_not_found", "No saved routine matching '$rName'.")
                 }
             }
             "list_routines" -> {
@@ -669,14 +701,19 @@ class ToolDispatcher(
     private fun handleRememberTraining(rawNote: String): JsonObject {
         val saved = prefs.addTrainingNote(rawNote)
         return if (saved) {
+            qaLog("MEMORY_SAVED: training_note_total=${prefs.getTrainingNotes().size}")
             JsonObject().apply {
                 addProperty("ok", true)
-                addProperty("message", "Saved to permanent training memory.")
+                addProperty("message", "Saved.")
                 addProperty("total_notes", prefs.getTrainingNotes().size)
             }
         } else {
             fail("invalid_note", "Note cannot be empty.")
         }
+    }
+
+    private fun qaLog(msg: String) {
+        Log.i("JarvisQA", "[${System.currentTimeMillis()}] $msg")
     }
 
     private fun handleForgetTraining(query: String): JsonObject {

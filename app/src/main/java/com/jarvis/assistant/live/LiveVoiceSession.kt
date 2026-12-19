@@ -228,6 +228,7 @@ class LiveVoiceSession(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
             trainingNotes = prefs.getTrainingNotes(),
+            savedRoutines = prefs.getRoutines(),
             busyCallActive = isBusyCallMode,
             busyCallNote = prefs.getBusyCallNote()
         )
@@ -326,6 +327,7 @@ class LiveVoiceSession(
                     lastServerEventMs = SystemClock.elapsedRealtime()
                     markActivity()
                     logEvent("STT_FINAL: $cleaned")
+                    Log.i("JarvisQA", "[${System.currentTimeMillis()}] INTENT_RAW: $cleaned")
 
                     val normalized = cleaned.lowercase()
                         .replace(Regex("[^a-z0-9\\s]"), " ")
