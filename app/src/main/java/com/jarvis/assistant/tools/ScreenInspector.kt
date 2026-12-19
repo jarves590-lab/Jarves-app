@@ -453,6 +453,9 @@ class ScreenInspector(private val context: Context) {
         target: InspectedElement,
         longPress: Boolean
     ): Boolean {
+        // Show glowing visual highlight so user can see exactly what Jarvis is tapping.
+        service.actionOverlay?.showTap(target.bounds, target.label, longPress)
+
         val root = service.rootInActiveWindow ?: return false
         val node = findBestNodeForTap(root, target, longPress)
         val actionId = if (longPress) {
@@ -495,6 +498,9 @@ class ScreenInspector(private val context: Context) {
         submit: Boolean,
         clearFirst: Boolean
     ): Boolean {
+        // Highlight the input field being typed into (never showing the typed text itself).
+        service.actionOverlay?.showType(target.bounds, target.label)
+
         // Stage 1: Click + focus the target field (activates Compose/Gemini prompt bars).
         runOnServiceThread(service) {
             val root = service.rootInActiveWindow ?: return@runOnServiceThread false
@@ -789,6 +795,7 @@ class ScreenInspector(private val context: Context) {
         direction: String,
         amount: String
     ): Boolean {
+        service.actionOverlay?.showScroll(direction)
         val root = service.rootInActiveWindow ?: return false
         val scrollable = findFirstScrollable(root)
         val forward = direction == "down" || direction == "right"
