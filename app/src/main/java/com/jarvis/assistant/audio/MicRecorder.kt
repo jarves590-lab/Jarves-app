@@ -79,12 +79,12 @@ class MicRecorder {
                 }
 
                 val now = SystemClock.elapsedRealtime()
-                val speechThresh = maxOf(0.014f, noiseFloor * 2.4f)
+                val speechThresh = maxOf(0.009f, noiseFloor * 1.9f)
                 if (rawRms >= speechThresh) {
                     gateOpenUntilMs = now + GATE_HANGOVER_MS
                 } else {
                     // Track steady background noise floor smoothly when nobody is speaking.
-                    noiseFloor = (noiseFloor * 0.96f + rawRms * 0.04f).coerceIn(0.003f, 0.06f)
+                    noiseFloor = (noiseFloor * 0.96f + rawRms * 0.04f).coerceIn(0.003f, 0.05f)
                 }
 
                 // 2) Smooth noise gate attenuates pure background noise between spoken phrases.
@@ -223,7 +223,7 @@ class MicRecorder {
         const val CHUNK_BYTES = 640 // 20 ms @ 16 kHz mono 16-bit
         private const val MUTE_INITIAL_MS = 100L
         private const val HP_ALPHA = 0.958f // ~110 Hz high-pass cutoff @ 16 kHz
-        private const val GATE_HANGOVER_MS = 280L
-        private const val NOISE_ATTENUATION_GAIN = 0.12f
+        private const val GATE_HANGOVER_MS = 400L
+        private const val NOISE_ATTENUATION_GAIN = 0.28f
     }
 }

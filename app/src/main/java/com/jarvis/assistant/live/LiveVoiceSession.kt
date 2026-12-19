@@ -211,6 +211,7 @@ class LiveVoiceSession(
 
                 override fun onTurnComplete() {
                     markActivity()
+                    reconnectCount = 0
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)
                     }
@@ -304,7 +305,15 @@ class LiveVoiceSession(
             }
 
             if (active.get() && responses.isNotEmpty()) {
-                client?.sendToolResponses(responses)
+                // If socket is mid-reconnect when a tool finishes, wait briefly so the answer is never dropped.
+                var waitMs = 0L
+                while (active.get() && (!setupCompleted || client == null) && waitMs < 4_000L) {
+                    delay(100L)
+                    waitMs += 100L
+                }
+                if (active.get() && client != null) {
+                    runCatching { client?.sendToolResponses(responses) }
+                }
                 if (!pcmPlayer.isPlaying()) {
                     updateState(OrbState.LISTENING)
                 }
@@ -404,8 +413,8 @@ class LiveVoiceSession(
     }
 
     companion object {
-        private const val SPEECH_ACTIVITY_THRESHOLD = 0.03f
-        private const val OWNER_GRACE_WINDOW_MS = 8_000L
+        private const val SPEECH_ACTIVITY_THRESHOLD = 0.025f
+        private const val OWNER_GRACE_WINDOW_MS = 12_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
     }
