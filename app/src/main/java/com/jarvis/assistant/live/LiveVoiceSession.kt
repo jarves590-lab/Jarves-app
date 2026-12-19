@@ -100,6 +100,9 @@ class LiveVoiceSession(
         pcmPlayer.start()
         updateState(OrbState.LISTENING)
         markActivity()
+        // Open an initial grace window when a session starts so the very first command
+        // after tapping the orb or waking Jarvis is always heard immediately.
+        ownerVerifiedUntilMs = SystemClock.elapsedRealtime() + OWNER_GRACE_WINDOW_MS
 
         // Start WebSocket handshake immediately in parallel with mic startup.
         connectSocket(apiKey)

@@ -42,7 +42,14 @@ class MicRecorder {
         val bufferSize = maxOf(minBuf, CHUNK_BYTES * 4)
 
         val record = openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
-            ?: openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+            ?: run {
+                Thread.sleep(150L)
+                openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+            }
+            ?: run {
+                Thread.sleep(200L)
+                openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
+            }
 
         if (record == null) {
             onError("mic failed")
@@ -62,14 +69,38 @@ class MicRecorder {
             var hpPrevY = 0f
             var noiseFloor = 0.008f
             var gateOpenUntilMs = 0L
+            var consecutiveZeroChunks = 0
+            var activeRecord = record
+            var switchedToMicFallback = false
 
             while (running.get()) {
-                val read = readFullChunk(record, buffer)
+                val read = readFullChunk(activeRecord, buffer)
                 if (read <= 0) {
                     if (running.get()) {
                         Thread.sleep(5)
                     }
                     continue
+                }
+
+                // Auto-recover if Android HAL returns pure digital zeros (silenced mic).
+                if (isAllDigitalZero(buffer, read)) {
+                    consecutiveZeroChunks++
+                    if (consecutiveZeroChunks >= 120 && !switchedToMicFallback) {
+                        switchedToMicFallback = true
+                        consecutiveZeroChunks = 0
+                        val fallback = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                        if (fallback != null) {
+                            runCatching { activeRecord.stop() }
+                            runCatching { activeRecord.release() }
+                            activeRecord = fallback
+                            audioRecord = fallback
+                            hpPrevX = 0f
+                            hpPrevY = 0f
+                            continue
+                        }
+                    }
+                } else {
+                    consecutiveZeroChunks = 0
                 }
 
                 // 1) High-pass filter strips low-frequency fan, AC, wind, and traffic rumble.
@@ -203,6 +234,15 @@ class MicRecorder {
         }
         onState(prevX, prevY)
         return sqrt(sumSq / samples).toFloat()
+    }
+
+    private fun isAllDigitalZero(pcm: ByteArray, length: Int): Boolean {
+        var i = 0
+        while (i < length) {
+            if (pcm[i].toInt() != 0) return false
+            i++
+        }
+        return true
     }
 
     private fun attenuatePcm(pcm: ByteArray, length: Int, gain: Float) {
