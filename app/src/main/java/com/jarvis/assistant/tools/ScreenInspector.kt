@@ -88,17 +88,19 @@ class ScreenInspector(private val context: Context) {
         if (BlockedApps.isBlockedAppOrPackage(current.packageName, current.appName)) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
-        if (current.signature != prev.signature) {
-            lastSnapshot = current
-            return errorJson("stale_screen", "Screen changed since last inspect; read the new list.")
-        }
+        val prevTarget = prev.elements.getOrNull(number - 1)
+        // Only fail with stale_screen if the app changed or the exact target button truly disappeared.
+        val target = resolveLiveTarget(prev, prevTarget, current, label, requireEditable = false)
+            ?: run {
+                lastSnapshot = current
+                return if (prevTarget != null && !labelsMatch(prevTarget.label, label)) {
+                    errorJson("label_mismatch", "Element [$number] is '${prevTarget.label}', not '$label'.")
+                } else {
+                    errorJson("stale_screen", "Target '$label' is no longer visible; read the new list.")
+                }
+            }
 
-        val target = prev.elements.getOrNull(number - 1)
-            ?: return errorJson("stale_screen", "Element [$number] does not exist.")
-
-        if (!labelsMatch(target.label, label)) {
-            return errorJson("label_mismatch", "Element [$number] is '${target.label}', not '$label'.")
-        }
+        lastSnapshot = current
 
         if (BlockedApps.isRiskyTapLabel(target.label) && !userConfirmed) {
             return errorJson(
@@ -138,17 +140,19 @@ class ScreenInspector(private val context: Context) {
         if (BlockedApps.isBlockedAppOrPackage(current.packageName, current.appName)) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
-        if (current.signature != prev.signature) {
-            lastSnapshot = current
-            return errorJson("stale_screen", "Screen changed since last inspect.")
-        }
+        val prevTarget = prev.elements.getOrNull(number - 1)
+        // Only fail with stale_screen if the app changed or the exact target input truly disappeared.
+        val target = resolveLiveTarget(prev, prevTarget, current, label, requireEditable = true)
+            ?: run {
+                lastSnapshot = current
+                return if (prevTarget != null && !labelsMatch(prevTarget.label, label)) {
+                    errorJson("label_mismatch", "Element [$number] is '${prevTarget.label}', not '$label'.")
+                } else {
+                    errorJson("stale_screen", "Input '$label' is no longer visible; read the new list.")
+                }
+            }
 
-        val target = prev.elements.getOrNull(number - 1)
-            ?: return errorJson("stale_screen", "Element [$number] does not exist.")
-
-        if (!labelsMatch(target.label, label)) {
-            return errorJson("label_mismatch", "Element [$number] is '${target.label}', not '$label'.")
-        }
+        lastSnapshot = current
 
         if (BlockedApps.isSensitiveTextInput(target.isPassword, target.label, text)) {
             return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
@@ -960,6 +964,53 @@ class ScreenInspector(private val context: Context) {
             digest.update(line.toByteArray())
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Resolves the target element on the live screen even if unrelated UI parts
+     * (clock, chat messages, blinking cursor, timers, animations) changed since last inspect.
+     */
+    private fun resolveLiveTarget(
+        prev: ScreenSnapshot,
+        prevTarget: InspectedElement?,
+        current: ScreenSnapshot,
+        requestedLabel: String,
+        requireEditable: Boolean
+    ): InspectedElement? {
+        if (current.packageName != prev.packageName) return null
+
+        // Fast path: screen unchanged and exact element index + label match.
+        if (prevTarget != null &&
+            current.signature == prev.signature &&
+            labelsMatch(prevTarget.label, requestedLabel)
+        ) {
+            return prevTarget
+        }
+
+        // Smart re-bind path: find the matching label in the live snapshot (preferring closest bounds).
+        val candidates = current.elements.filter { el ->
+            labelsMatch(el.label, requestedLabel) &&
+                (!requireEditable || el.isEditable || el.supportsSetText || el.role == "input")
+        }
+        if (candidates.isNotEmpty()) {
+            return if (prevTarget != null) {
+                candidates.minByOrNull { el ->
+                    kotlin.math.abs(el.bounds.centerY() - prevTarget.bounds.centerY()) +
+                        kotlin.math.abs(el.bounds.centerX() - prevTarget.bounds.centerX())
+                }
+            } else {
+                candidates.first()
+            }
+        }
+
+        // For typing, if an exact label changed slightly after focusing (e.g. hint cleared),
+        // fall back to the single visible editable field on the same app screen.
+        if (requireEditable && prevTarget != null && labelsMatch(prevTarget.label, requestedLabel)) {
+            val editables = current.elements.filter { it.isEditable || it.supportsSetText || it.role == "input" }
+            if (editables.size == 1) return editables.first()
+        }
+
+        return null
     }
 
     private fun labelsMatch(expected: String, provided: String): Boolean {
