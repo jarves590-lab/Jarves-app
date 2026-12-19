@@ -562,10 +562,23 @@ class ScreenInspector(private val context: Context) {
             }
         }
 
-        // Stage 4: Optional IME Enter / submit.
+        // Stage 4: Optional submit — try IME Enter, then click a visible Send button if present.
         if (typed && submit) {
-            Thread.sleep(160L)
+            Thread.sleep(180L)
             runOnServiceThread(service) {
+                val root = service.rootInActiveWindow
+                val sendBtn = if (root != null) findSendButton(root) else null
+                if (sendBtn != null && sendBtn.isEnabled) {
+                    val b = Rect()
+                    sendBtn.getBoundsInScreen(b)
+                    service.actionOverlay?.showTap(b, "Send", false)
+                    if (sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return@runOnServiceThread true
+                    }
+                    if (b.centerX() > 0 && b.centerY() > 0) {
+                        return@runOnServiceThread dispatchTapGesture(service, b.centerX().toFloat(), b.centerY().toFloat(), 60L)
+                    }
+                }
                 val node = resolveActiveInputNode(service, target) ?: findFocusedInputNode(service)
                 if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
@@ -802,6 +815,17 @@ class ScreenInspector(private val context: Context) {
         }
         // Fallback: right-to-left swipe gesture to move forward across pages/tabs/screens.
         return performScroll(service, "right", "page")
+    }
+
+    private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val exactSend = findNodeByLabelContains(
+            root,
+            listOf("send message", "send sms", "send prompt", "send")
+        )
+        if (exactSend != null && !exactSend.className?.toString().orEmpty().contains("EditText", ignoreCase = true)) {
+            return exactSend
+        }
+        return null
     }
 
     private fun findNodeByLabelContains(

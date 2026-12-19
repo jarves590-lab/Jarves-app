@@ -84,7 +84,6 @@ object BlockedApps {
         "unsend",
         "delete",
         "remove",
-        "send",
         "post",
         "pay",
         "buy",
