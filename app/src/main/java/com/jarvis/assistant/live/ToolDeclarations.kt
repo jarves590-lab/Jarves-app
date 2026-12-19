@@ -178,6 +178,18 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "set_busy_call_mode",
+                    "Enable or disable free automatic incoming call answering on speakerphone while the user is busy. Jarvis greets the caller, listens to understand what they need, replies from the caller's perspective, and saves a [CALL NOTE] summary.",
+                    props = mapOf(
+                        "enabled" to prop("boolean", "True to enable Busy Call Mode, false to turn it off"),
+                        "note" to prop("string", "Optional short reason or callback time to tell callers (e.g. 'in a meeting until 8 PM')")
+                    ),
+                    required = listOf("enabled")
+                )
+            )
+
+            add(
+                decl(
                     "call_contact",
                     "Call a contact by name or phone number.",
                     props = mapOf(

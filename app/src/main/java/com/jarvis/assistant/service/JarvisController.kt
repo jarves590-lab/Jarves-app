@@ -1,9 +1,14 @@
 package com.jarvis.assistant.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.live.LiveVoiceSession
@@ -46,6 +51,9 @@ class JarvisController private constructor(context: Context) {
             leaveSessionAndReleaseMic()
         }
     )
+
+    @Volatile
+    private var busyCallSessionActive = false
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
     val orbState: StateFlow<OrbState> = _orbState.asStateFlow()
@@ -192,7 +200,60 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
-    private fun startLiveSessionInternal() {
+    @SuppressLint("MissingPermission")
+    fun onIncomingCallWhileBusy() {
+        if (!prefs.isBusyCallModeEnabled()) return
+        val hasAnswer = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ANSWER_PHONE_CALLS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasAnswer) {
+            showTransientError("grant phone call permission to answer")
+            return
+        }
+        scope.launch {
+            delay(1_200L) // Let ringing settle briefly before auto-answering.
+            runCatching {
+                val tm = appContext.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+                @Suppress("DEPRECATION")
+                tm.acceptRingingCall()
+            }
+            delay(900L)
+            enableSpeakerphoneForCall()
+            busyCallSessionActive = true
+            micExecutor.execute {
+                wakeWordEngine.stopSync()
+                if (activeSession == null && hasRecordAudioPermission() && !prefs.getApiKey().isNullOrBlank()) {
+                    startLiveSessionInternal(isBusyCall = true)
+                }
+            }
+        }
+    }
+
+    fun onCallEndedWhileBusy() {
+        if (!busyCallSessionActive) return
+        busyCallSessionActive = false
+        micExecutor.execute {
+            activeSession?.stop()
+        }
+    }
+
+    private fun enableSpeakerphoneForCall() {
+        val am = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) am.setCommunicationDevice(speaker)
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
+        }
+    }
+
+    private fun startLiveSessionInternal(isBusyCall: Boolean = false) {
         if (activeSession != null) return
         // Ensure the microphone foreground service + wake lock stay active for the entire
         // live conversation so Android never revokes mic access when switching apps.
@@ -206,6 +267,8 @@ class JarvisController private constructor(context: Context) {
             context = appContext,
             prefs = prefs,
             toolDispatcher = toolDispatcher,
+            bypassVoiceLock = isBusyCall,
+            isBusyCallMode = isBusyCall,
             onStateChanged = { state -> _orbState.value = state },
             onAudioLevel = { level -> _audioLevel.value = level },
             onPhoneTaskRunning = { running ->

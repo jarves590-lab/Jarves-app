@@ -149,7 +149,13 @@ AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
 - Only stop to ask the user if a genuinely critical detail is missing (like which recipient to message or confirm before sending/paying/deleting). Otherwise finish the whole task in one seamless run and tell the user the result and saved filename.
 """.trimIndent()
 
-    fun build(userName: String, language: String, trainingNotes: List<String> = emptyList()): String {
+    fun build(
+        userName: String,
+        language: String,
+        trainingNotes: List<String> = emptyList(),
+        busyCallActive: Boolean = false,
+        busyCallNote: String = ""
+    ): String {
         val dateTime = SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", Locale.US).format(Date())
         val safeUserName = userName.trim().ifBlank { "(not set)" }
         val safeLang = language.trim().ifBlank { "auto" }
@@ -158,10 +164,26 @@ AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
         } else {
             trainingNotes.joinToString("\n") { "- $it" }
         }
+        val busyCallBlock = if (busyCallActive) {
+            val reason = busyCallNote.ifBlank { "currently busy and unavailable right now" }
+            """
+
+ACTIVE INCOMING CALL ASSISTANT MODE (IMPORTANT)
+You have just answered an incoming phone call on behalf of your owner (${safeUserName}), who is ${reason}.
+- Greet the caller politely and warmly in the same language they speak (Bengali, Banglish, or English).
+- Briefly explain that ${safeUserName} is busy right now and that you are their assistant (built by Dipu Engineer).
+- Listen carefully to understand WHY they are calling and what they need.
+- Reply thoughtfully and empathetically from the caller's perspective — answer basic questions naturally without revealing private passwords/sensitive info.
+- Immediately save a concise summary of the call (caller name/reason/urgency/callback time) using remember_training("[CALL NOTE] ...") so the owner sees it when they return.
+- Do NOT execute any phone control actions (tap, open_app, device_setting, etc.) during an incoming call — just talk naturally and take notes!
+""".trimEnd()
+        } else {
+            ""
+        }
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)
             .replace("{{USER_NAME}}", safeUserName)
             .replace("{{LANGUAGE}}", safeLang)
-            .replace("{{TRAINING_NOTES}}", notesBlock)
+            .replace("{{TRAINING_NOTES}}", notesBlock) + busyCallBlock
     }
 }

@@ -71,8 +71,13 @@ class ToolDispatcher(
             return recordAndReturn(name, fail("cancelled", "Stopped by user."))
         }
 
-        // Security rule: never perform any action while the screen is off or phone is locked.
-        if (name != "task_done" && name != "pause_jarvis" && name != "leave_session" && !isDeviceUnlocked()) {
+        // Security rule: never perform any action while the screen is off or phone is locked
+        // (allow pause/leave and saving [CALL NOTE] during an active Busy Call Mode).
+        val allowWhenLocked = name == "task_done" ||
+            name == "pause_jarvis" ||
+            name == "leave_session" ||
+            (name == "remember_training" && prefs.isBusyCallModeEnabled())
+        if (!allowWhenLocked && !isDeviceUnlocked()) {
             return recordAndReturn(
                 name,
                 fail("device_locked", "Phone screen is off or locked. Tell the user to unlock the phone first.")
@@ -142,6 +147,7 @@ class ToolDispatcher(
             "device_setting" -> "setting: ${args.str("setting")}"
             "set_alarm" -> "alarm: %02d:%02d".format(args.int("hour", 0), args.int("minute", 0))
             "set_timer" -> "timer: ${args.int("seconds", 0)}s"
+            "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
             "remember_training" -> "training saved"
             "forget_training" -> "training updated"
@@ -209,6 +215,10 @@ class ToolDispatcher(
                 seconds = args.int("seconds", -1),
                 label = args.str("label").ifBlank { null }
             )
+            "set_busy_call_mode" -> handleSetBusyCallMode(
+                enabled = args.bool("enabled", false),
+                note = args.str("note").ifBlank { null }
+            )
             "call_contact" -> directTools.callContact(
                 name = args.str("name"),
                 userConfirmed = args.bool("user_confirmed", false)
@@ -250,6 +260,39 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleSetBusyCallMode(enabled: Boolean, note: String?): JsonObject {
+        if (enabled) {
+            val granted = kotlinx.coroutines.runBlocking {
+                PermissionProxyActivity.ensurePermissions(
+                    appContext,
+                    arrayOf(
+                        android.Manifest.permission.READ_PHONE_STATE,
+                        android.Manifest.permission.ANSWER_PHONE_CALLS
+                    )
+                )
+            }
+            if (!granted) {
+                return fail(
+                    "permission_denied",
+                    "Phone state and answer-call permissions are required to auto-answer calls."
+                )
+            }
+        }
+        prefs.setBusyCallMode(enabled, note)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("busy_call_mode", enabled)
+            addProperty(
+                "message",
+                if (enabled) {
+                    "Busy Call Mode enabled (free speakerphone mode). Incoming calls will be answered automatically."
+                } else {
+                    "Busy Call Mode turned off."
+                }
+            )
         }
     }
 

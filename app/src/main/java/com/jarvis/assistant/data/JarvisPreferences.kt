@@ -119,6 +119,20 @@ class JarvisPreferences(context: Context) {
 
     fun isVoiceLockEnabled(): Boolean = prefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
 
+    // ---- Free Busy Call Auto-Answer Mode (Speakerphone) ----
+
+    fun isBusyCallModeEnabled(): Boolean = prefs.getBoolean(KEY_BUSY_CALL_MODE, false)
+
+    fun setBusyCallMode(enabled: Boolean, note: String? = null) {
+        val editor = prefs.edit().putBoolean(KEY_BUSY_CALL_MODE, enabled)
+        if (note != null) {
+            editor.putString(KEY_BUSY_CALL_NOTE, note.trim())
+        }
+        editor.apply()
+    }
+
+    fun getBusyCallNote(): String = prefs.getString(KEY_BUSY_CALL_NOTE, "")?.trim().orEmpty()
+
     fun setVoiceLockEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VOICE_LOCK_ENABLED, enabled).apply()
         _voiceLockEnabledFlow.value = enabled
@@ -235,6 +249,8 @@ class JarvisPreferences(context: Context) {
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
         private const val KEY_VOICE_LOCK_ENABLED = "voice_lock_enabled"
         private const val KEY_VOICEPRINT_VECTOR = "owner_voiceprint_vector"
+        private const val KEY_BUSY_CALL_MODE = "busy_call_mode_enabled"
+        private const val KEY_BUSY_CALL_NOTE = "busy_call_mode_note"
         private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
         private const val MAX_TRAINING_NOTES = 50
     }

@@ -28,6 +28,8 @@ class LiveVoiceSession(
     private val context: Context,
     private val prefs: JarvisPreferences,
     private val toolDispatcher: ToolDispatcher,
+    private val bypassVoiceLock: Boolean = false,
+    private val isBusyCallMode: Boolean = false,
     private val onStateChanged: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPhoneTaskRunning: (Boolean) -> Unit,
@@ -164,7 +166,9 @@ class LiveVoiceSession(
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
-            trainingNotes = prefs.getTrainingNotes()
+            trainingNotes = prefs.getTrainingNotes(),
+            busyCallActive = isBusyCallMode,
+            busyCallNote = prefs.getBusyCallNote()
         )
 
         newClient.connect(
@@ -352,7 +356,7 @@ class LiveVoiceSession(
     }
 
     private fun forwardChunkIfOwner(pcm: ByteArray) {
-        val ownerPrint = if (prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
+        val ownerPrint = if (!bypassVoiceLock && prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
         if (ownerPrint == null) {
             client?.sendAudioChunk(pcm)
             return
