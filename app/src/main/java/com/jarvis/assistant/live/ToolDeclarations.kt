@@ -81,6 +81,72 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "reply_notification",
+                    "Reply directly in the background to the latest matching WhatsApp, Messenger, Telegram, or SMS notification without opening the app.",
+                    props = mapOf(
+                        "sender_or_app" to prop("string", "Sender name or app name (e.g. 'Rafi' or 'whatsapp')"),
+                        "reply_text" to prop("string", "Exact message text to send as a reply")
+                    ),
+                    required = listOf("sender_or_app", "reply_text")
+                )
+            )
+
+            add(decl("read_clipboard", "Read the text currently copied in the phone clipboard."))
+
+            add(
+                decl(
+                    "copy_to_clipboard",
+                    "Copy text directly into the phone clipboard.",
+                    props = mapOf("text" to prop("string", "Text to copy")),
+                    required = listOf("text")
+                )
+            )
+
+            add(
+                decl(
+                    "save_routine",
+                    "Save a custom multi-step voice routine / macro (e.g. 'good morning' or 'night mode') so one command runs all steps.",
+                    props = mapOf(
+                        "name" to prop("string", "Routine name (e.g. 'good morning')"),
+                        "instructions" to prop("string", "Exact steps to perform when this routine is run")
+                    ),
+                    required = listOf("name", "instructions")
+                )
+            )
+
+            add(
+                decl(
+                    "run_routine",
+                    "Load and execute a saved custom routine / macro by name.",
+                    props = mapOf("name" to prop("string", "Routine name")),
+                    required = listOf("name")
+                )
+            )
+
+            add(decl("list_routines", "List all saved custom routines / macros."))
+
+            add(
+                decl(
+                    "list_apps",
+                    "List installed launcher apps on the phone (optionally filtered by a keyword).",
+                    props = mapOf("query" to prop("string", "Optional keyword filter"))
+                )
+            )
+
+            add(
+                decl(
+                    "find_file",
+                    "Search Downloads folder for files matching a keyword (PDF, DOCX, XLSX, CSV, images, etc.).",
+                    props = mapOf("query" to prop("string", "Optional filename keyword"))
+                )
+            )
+
+            add(decl("export_memory", "Backup all Training Memory, Routines, Voice, Model, and Busy Call note to Downloads/Jarvis/jarvis_backup.json."))
+
+            add(decl("import_memory", "Restore Training Memory, Routines, Voice, Model, and Busy Call note from Downloads/Jarvis/jarvis_backup.json."))
+
+            add(
+                decl(
                     "tap",
                     "Tap or long-press an element from the latest inspect_screen list.",
                     props = mapOf(

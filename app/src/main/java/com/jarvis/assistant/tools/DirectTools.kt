@@ -3,6 +3,9 @@ package com.jarvis.assistant.tools
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,6 +19,8 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.AlarmClock
@@ -24,11 +29,17 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.service.ReminderReceiver
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Direct system/app tools that bypass UI tapping whenever possible.
@@ -502,6 +513,193 @@ class DirectTools(private val context: Context) {
             ok("Reminder set: $text")
         }.getOrElse {
             fail("reminder_failed", it.message ?: "Could not schedule reminder.")
+        }
+    }
+
+    fun readClipboard(): JsonObject {
+        val latch = CountDownLatch(1)
+        var text = ""
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    text = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                }
+            }
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return if (text.isBlank()) {
+            ok("Clipboard is empty.", mapOf("text" to ""))
+        } else {
+            ok("Read clipboard text.", mapOf("text" to text.take(4000)))
+        }
+    }
+
+    fun copyToClipboard(text: String): JsonObject {
+        if (text.isEmpty()) return fail("invalid_arg", "Text to copy cannot be empty.")
+        val latch = CountDownLatch(1)
+        var copied = false
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis", text))
+                copied = true
+            }
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return if (copied) ok("Copied text to clipboard.") else fail("clipboard_failed", "Could not copy text.")
+    }
+
+    fun listInstalledApps(query: String = ""): JsonObject {
+        val q = query.trim().lowercase()
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            .mapNotNull { it.loadLabel(pm)?.toString()?.trim()?.takeIf { lbl -> lbl.isNotEmpty() } }
+            .distinct()
+            .filter { q.isEmpty() || it.lowercase().contains(q) }
+            .sorted()
+            .take(50)
+        return ok(
+            if (apps.isEmpty()) "No apps matching '$query'." else apps.joinToString(", "),
+            mapOf("count" to apps.size.toString())
+        )
+    }
+
+    fun findFiles(query: String = ""): JsonObject {
+        val q = query.trim().lowercase()
+        val matches = ArrayList<String>(15)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val projection = arrayOf(
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.SIZE,
+                MediaStore.Downloads.RELATIVE_PATH
+            )
+            val cursor = resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+            )
+            cursor?.use { c ->
+                while (c.moveToNext() && matches.size < 15) {
+                    val name = c.getString(0).orEmpty()
+                    val sizeKb = c.getLong(1) / 1024L
+                    val path = c.getString(2).orEmpty()
+                    if (q.isEmpty() || name.lowercase().contains(q)) {
+                        matches.add("$name (${sizeKb} KB) [$path]")
+                    }
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.walkTopDown().maxDepth(2)
+                .filter { it.isFile && (q.isEmpty() || it.name.lowercase().contains(q)) }
+                .take(15)
+                .forEach { matches.add("${it.name} (${it.length() / 1024L} KB)") }
+        }
+        return if (matches.isEmpty()) {
+            ok("No files matching '$query' found in Downloads.", mapOf("count" to "0"))
+        } else {
+            ok(matches.joinToString("\n"), mapOf("count" to matches.size.toString()))
+        }
+    }
+
+    fun exportMemoryBackup(prefs: JarvisPreferences): JsonObject {
+        val gson = Gson()
+        val root = JsonObject().apply {
+            addProperty("version", 1)
+            addProperty("voice", prefs.getVoice())
+            addProperty("model", prefs.getModel())
+            addProperty("busy_call_note", prefs.getBusyCallNote())
+            add("training_notes", gson.toJsonTree(prefs.getTrainingNotes()))
+            add("routines", gson.toJsonTree(prefs.getRoutines()))
+        }
+        val bytes = gson.toJson(root).toByteArray(StandardCharsets.UTF_8)
+        val fileName = "jarvis_backup.json"
+
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Jarvis")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore insert failed.")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Jarvis")
+                dir.mkdirs()
+                File(dir, fileName).writeBytes(bytes)
+            }
+            ok("Backup saved to Downloads/Jarvis/$fileName (${prefs.getTrainingNotes().size} notes, ${prefs.getRoutines().size} routines).")
+        }.getOrElse {
+            fail("backup_failed", it.message ?: "Failed to export backup.")
+        }
+    }
+
+    fun importMemoryBackup(prefs: JarvisPreferences): JsonObject {
+        val jsonText = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val cursor = resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME),
+                    null,
+                    null,
+                    "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+                )
+                var id: Long? = null
+                cursor?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(1).orEmpty()
+                        if (name.contains("jarvis_backup", ignoreCase = true) && name.endsWith(".json", true)) {
+                            id = c.getLong(0)
+                            break
+                        }
+                    }
+                }
+                val targetId = id ?: return@runCatching null
+                val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, targetId.toString())
+                resolver.openInputStream(uri)?.use { it.bufferedReader(StandardCharsets.UTF_8).readText() }
+            } else {
+                @Suppress("DEPRECATION")
+                val file = File(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Jarvis"), "jarvis_backup.json")
+                if (file.exists()) file.readText(StandardCharsets.UTF_8) else null
+            }
+        }.getOrNull() ?: return fail("backup_not_found", "No jarvis_backup.json found in Downloads/Jarvis.")
+
+        return runCatching {
+            val obj = JsonParser.parseString(jsonText).asJsonObject
+            var restoredNotes = 0
+            obj.getAsJsonArray("training_notes")?.forEach { el ->
+                if (prefs.addTrainingNote(el.asString)) restoredNotes++
+            }
+            val routinesObj = obj.getAsJsonObject("routines")
+            if (routinesObj != null) {
+                val map = LinkedHashMap<String, String>()
+                for ((k, v) in routinesObj.entrySet()) {
+                    map[k] = v.asString
+                }
+                prefs.replaceAllRoutines(map)
+            }
+            obj.get("voice")?.asString?.let { prefs.setVoice(it) }
+            obj.get("model")?.asString?.let { prefs.setModel(it) }
+            obj.get("busy_call_note")?.asString?.let { prefs.setBusyCallMode(prefs.isBusyCallModeEnabled(), it) }
+            ok("Restored $restoredNotes training notes and ${routinesObj?.size() ?: 0} routines from backup.")
+        }.getOrElse {
+            fail("restore_failed", it.message ?: "Backup file is invalid.")
         }
     }
 

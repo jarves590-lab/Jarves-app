@@ -238,6 +238,38 @@ class JarvisPreferences(context: Context) {
         saveTrainingNotes(emptyList())
     }
 
+    // ---- Saved Routines / Macros ----
+
+    fun getRoutines(): Map<String, String> {
+        val raw = prefs.getString(KEY_ROUTINES, null) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, String>>() {}.type
+            gson.fromJson<Map<String, String>>(raw, type).orEmpty()
+        }.getOrDefault(emptyMap())
+    }
+
+    @Synchronized
+    fun saveRoutine(name: String, instructions: String): Boolean {
+        val key = name.trim().lowercase()
+        val steps = instructions.trim()
+        if (key.isEmpty() || steps.isEmpty()) return false
+        val updated = getRoutines().toMutableMap()
+        updated[key] = steps
+        prefs.edit().putString(KEY_ROUTINES, gson.toJson(updated)).apply()
+        return true
+    }
+
+    fun getRoutine(name: String): String? {
+        val key = name.trim().lowercase()
+        val all = getRoutines()
+        return all[key] ?: all.entries.firstOrNull { it.key.contains(key) || key.contains(it.key) }?.value
+    }
+
+    @Synchronized
+    fun replaceAllRoutines(routines: Map<String, String>) {
+        prefs.edit().putString(KEY_ROUTINES, gson.toJson(routines)).apply()
+    }
+
     private fun saveTrainingNotes(notes: List<String>) {
         prefs.edit().putString(KEY_TRAINING_NOTES, gson.toJson(notes)).apply()
         _trainingNotesFlow.value = notes
@@ -273,6 +305,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_BUSY_CALL_MODE = "busy_call_mode_enabled"
         private const val KEY_BUSY_CALL_NOTE = "busy_call_mode_note"
         private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
+        private const val KEY_ROUTINES = "saved_routines"
         private const val MAX_TRAINING_NOTES = 50
     }
 }

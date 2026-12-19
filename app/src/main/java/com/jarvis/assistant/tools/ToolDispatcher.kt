@@ -158,6 +158,16 @@ class ToolDispatcher(
             "open_camera" -> "opening camera"
             "share_file" -> "sharing file"
             "device_status" -> "checking phone status"
+            "reply_notification" -> "replying to ${args.str("sender_or_app")}"
+            "read_clipboard" -> "reading clipboard"
+            "copy_to_clipboard" -> "copied to clipboard"
+            "save_routine" -> "saved routine: ${args.str("name")}"
+            "run_routine" -> "running: ${args.str("name")}"
+            "list_routines" -> "listing routines"
+            "list_apps" -> "listing apps"
+            "find_file" -> "searching files"
+            "export_memory" -> "backing up memory"
+            "import_memory" -> "restoring memory"
             "answer_call" -> "answering call"
             "set_busy_call_mode" -> if (args.bool("enabled", false)) "busy call mode: on" else "busy call mode: off"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -205,6 +215,52 @@ class ToolDispatcher(
                 targetApp = args.str("target_app").ifBlank { null }
             )
             "device_status" -> directTools.getDeviceStatus()
+            "reply_notification" -> handleReplyNotification(
+                senderOrApp = args.str("sender_or_app"),
+                replyText = args.str("reply_text")
+            )
+            "read_clipboard" -> directTools.readClipboard()
+            "copy_to_clipboard" -> directTools.copyToClipboard(args.str("text"))
+            "save_routine" -> {
+                val okSaved = prefs.saveRoutine(args.str("name"), args.str("instructions"))
+                if (okSaved) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Routine '${args.str("name")}' saved.")
+                    }
+                } else {
+                    fail("invalid_routine", "Routine name and instructions are required.")
+                }
+            }
+            "run_routine" -> {
+                val steps = prefs.getRoutine(args.str("name"))
+                if (steps != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("routine", args.str("name"))
+                        addProperty("instructions", steps)
+                        addProperty("message", "Execute these routine steps now: $steps")
+                    }
+                } else {
+                    fail("routine_not_found", "No saved routine matching '${args.str("name")}'.")
+                }
+            }
+            "list_routines" -> {
+                val all = prefs.getRoutines()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("count", all.size)
+                    addProperty(
+                        "routines",
+                        if (all.isEmpty()) "No saved routines yet."
+                        else all.entries.joinToString("\n") { "- ${it.key}: ${it.value}" }
+                    )
+                }
+            }
+            "list_apps" -> directTools.listInstalledApps(args.str("query"))
+            "find_file" -> directTools.findFiles(args.str("query"))
+            "export_memory" -> directTools.exportMemoryBackup(prefs)
+            "import_memory" -> directTools.importMemoryBackup(prefs)
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -307,6 +363,26 @@ class ToolDispatcher(
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
         }
+    }
+
+    private fun handleReplyNotification(senderOrApp: String, replyText: String): JsonObject {
+        if (!com.jarvis.assistant.service.JarvisNotificationService.isEnabled(appContext)) {
+            return fail("notification_access_off", "Enable Notification Access for Jarvis first.")
+        }
+        val res = com.jarvis.assistant.service.JarvisNotificationService.replyToMatching(
+            appContext,
+            senderOrApp,
+            replyText
+        )
+        return res.fold(
+            onSuccess = { msg ->
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", msg)
+                }
+            },
+            onFailure = { e -> fail("reply_failed", e.message ?: "Could not reply to notification.") }
+        )
     }
 
     private fun handleSeeScreen(): JsonObject {

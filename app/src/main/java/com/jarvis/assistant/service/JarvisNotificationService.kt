@@ -1,8 +1,12 @@
 package com.jarvis.assistant.service
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -18,7 +22,9 @@ class JarvisNotificationService : NotificationListenerService() {
         val packageName: String,
         val title: String,
         val text: String,
-        val timestampMs: Long
+        val timestampMs: Long,
+        val replyAction: Notification.Action? = null,
+        val remoteInput: RemoteInput? = null
     )
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -34,6 +40,22 @@ class JarvisNotificationService : NotificationListenerService() {
 
         if (title.isEmpty() && body.isEmpty()) return
 
+        // Capture RemoteInput reply action (WhatsApp, Messenger, Telegram, SMS, etc.) if available.
+        var foundAction: Notification.Action? = null
+        var foundInput: RemoteInput? = null
+        val actions = sbn.notification?.actions
+        if (actions != null) {
+            for (action in actions) {
+                val inputs = action.remoteInputs ?: continue
+                val ri = inputs.firstOrNull { it.allowFreeFormInput }
+                if (ri != null && action.actionIntent != null) {
+                    foundAction = action
+                    foundInput = ri
+                    break
+                }
+            }
+        }
+
         synchronized(recentNotifications) {
             if (recentNotifications.size >= MAX_ENTRIES) {
                 recentNotifications.removeFirst()
@@ -43,7 +65,9 @@ class JarvisNotificationService : NotificationListenerService() {
                     packageName = pkg,
                     title = title.take(80),
                     text = body.take(240),
-                    timestampMs = sbn.postTime
+                    timestampMs = sbn.postTime,
+                    replyAction = foundAction,
+                    remoteInput = foundInput
                 )
             )
         }
@@ -66,6 +90,28 @@ class JarvisNotificationService : NotificationListenerService() {
                     }
                 }
                 return filtered.take(limit.coerceIn(1, MAX_ENTRIES))
+            }
+        }
+
+        fun replyToMatching(context: Context, query: String, replyText: String): Result<String> {
+            val q = query.trim().lowercase()
+            val entry = synchronized(recentNotifications) {
+                recentNotifications.toList().asReversed().firstOrNull { n ->
+                    n.replyAction != null && n.remoteInput != null &&
+                        (q.isEmpty() || n.title.lowercase().contains(q) || n.packageName.lowercase().contains(q))
+                }
+            } ?: return Result.failure(IllegalStateException("No replyable notification matching '$query' found."))
+
+            return runCatching {
+                val action = entry.replyAction!!
+                val ri = entry.remoteInput!!
+                val intent = Intent()
+                val bundle = Bundle().apply {
+                    putCharSequence(ri.resultKey, replyText)
+                }
+                RemoteInput.addResultsToIntent(arrayOf(ri), intent, bundle)
+                action.actionIntent.send(context, 0, intent)
+                "Replied to ${entry.title.ifBlank { entry.packageName.substringAfterLast('.') }}."
             }
         }
 

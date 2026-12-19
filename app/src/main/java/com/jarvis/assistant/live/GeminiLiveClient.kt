@@ -287,10 +287,16 @@ class GeminiLiveClient(
             })
             add("inputAudioTranscription", JsonObject())
             if (includeTools) {
-                val toolEntry = JsonObject().apply {
-                    add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())
+                val toolsArr = JsonArray().apply {
+                    add(JsonObject().apply {
+                        add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())
+                    })
+                    // Enable real-time Google Search grounding for live news, weather, scores, and prices.
+                    add(JsonObject().apply {
+                        add("googleSearch", JsonObject())
+                    })
                 }
-                add("tools", JsonArray().apply { add(toolEntry) })
+                add("tools", toolsArr)
             }
         }
 
