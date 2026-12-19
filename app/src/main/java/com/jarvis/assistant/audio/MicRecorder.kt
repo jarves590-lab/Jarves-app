@@ -167,6 +167,6 @@ class MicRecorder {
     companion object {
         const val SAMPLE_RATE = 16_000
         const val CHUNK_BYTES = 640 // 20 ms @ 16 kHz mono 16-bit
-        private const val MUTE_INITIAL_MS = 180L
+        private const val MUTE_INITIAL_MS = 100L
     }
 }

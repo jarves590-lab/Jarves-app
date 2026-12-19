@@ -58,6 +58,8 @@ class LiveVoiceSession(
     private val active = AtomicBoolean(false)
     private val toolRunning = AtomicBoolean(false)
     private val pendingVoiceReconnect = AtomicBoolean(false)
+    private val pendingSetupAudio = ArrayDeque<ByteArray>()
+    private val pendingSetupLock = Any()
 
     private val speakerVerifier = SpeakerVerifier()
     private val preRollChunks = ArrayList<ByteArray>(8)
@@ -95,10 +97,21 @@ class LiveVoiceSession(
         updateState(OrbState.LISTENING)
         markActivity()
 
+        // Start WebSocket handshake immediately in parallel with mic startup.
+        connectSocket(apiKey)
+
         val micStarted = micRecorder.start(
             onChunk = { pcm ->
-                if (active.get() && setupCompleted) {
+                if (!active.get()) return@start
+                if (setupCompleted) {
                     forwardChunkIfOwner(pcm)
+                } else {
+                    synchronized(pendingSetupLock) {
+                        if (pendingSetupAudio.size >= MAX_PENDING_SETUP_CHUNKS) {
+                            pendingSetupAudio.removeFirst()
+                        }
+                        pendingSetupAudio.addLast(pcm)
+                    }
                 }
             },
             onLevel = { level ->
@@ -123,8 +136,6 @@ class LiveVoiceSession(
             stopInternal(notify = true)
             return
         }
-
-        connectSocket(apiKey)
     }
 
     fun stop() {
@@ -158,6 +169,17 @@ class LiveVoiceSession(
                     setupCompleted = true
                     reconnectCount = 0
                     markActivity()
+                    // Flush any speech captured while the WebSocket was connecting
+                    // so the very first command after tapping the orb is never lost.
+                    val buffered = synchronized(pendingSetupLock) {
+                        val copy = pendingSetupAudio.toList()
+                        pendingSetupAudio.clear()
+                        copy
+                    }
+                    for (chunk in buffered) {
+                        if (!active.get()) break
+                        forwardChunkIfOwner(chunk)
+                    }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)
                     }
@@ -277,6 +299,7 @@ class LiveVoiceSession(
         if (!active.getAndSet(false)) return
         silenceWatchJob?.cancel()
         silenceWatchJob = null
+        synchronized(pendingSetupLock) { pendingSetupAudio.clear() }
         runCatching { client?.close(1000, "session_end") }
         client = null
         micRecorder.stop()
@@ -354,5 +377,6 @@ class LiveVoiceSession(
         private const val MAX_RECONNECTS = 2
         private const val OWNER_GRACE_WINDOW_MS = 3_500L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 3 / 5 // ~0.6 s of 16 kHz mono PCM
+        private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
     }
 }
