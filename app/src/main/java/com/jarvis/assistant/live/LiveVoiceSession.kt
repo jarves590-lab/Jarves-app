@@ -56,6 +56,7 @@ class LiveVoiceSession(
     )
 
     private val active = AtomicBoolean(false)
+    private val userStopped = AtomicBoolean(false)
     private val toolRunning = AtomicBoolean(false)
     private val pendingVoiceReconnect = AtomicBoolean(false)
     private val pendingSetupAudio = ArrayDeque<ByteArray>()
@@ -83,6 +84,7 @@ class LiveVoiceSession(
 
     fun start() {
         if (!active.compareAndSet(false, true)) return
+        userStopped.set(false)
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onError("add your api key in settings")
@@ -139,6 +141,7 @@ class LiveVoiceSession(
     }
 
     fun stop() {
+        userStopped.set(true)
         toolDispatcher.cancel()
         stopInternal(notify = true)
     }
@@ -226,7 +229,17 @@ class LiveVoiceSession(
                 }
 
                 override fun onClosed(code: Int, reason: String) {
-                    if (!active.get()) return
+                    if (client !== newClient) return
+                    if (!active.get() || userStopped.get()) return
+                    // Auto-reconnect on unexpected/server-side closes so the mic never drops to standby.
+                    if (reconnectCount < MAX_RECONNECTS) {
+                        reconnectCount++
+                        scope.launch {
+                            delay(400L)
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
+                        }
+                        return
+                    }
                     if (code != 1000 && code != 1001) {
                         val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
                         onError(note.lowercase())
@@ -235,12 +248,13 @@ class LiveVoiceSession(
                 }
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
-                    if (!active.get()) return
+                    if (client !== newClient) return
+                    if (!active.get() || userStopped.get()) return
                     if (isTransient && reconnectCount < MAX_RECONNECTS) {
                         reconnectCount++
                         scope.launch {
-                            delay(350L)
-                            if (active.get()) reconnectQuietly()
+                            delay(400L)
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     } else {
                         onError(errorSummary)
@@ -374,7 +388,7 @@ class LiveVoiceSession(
 
     companion object {
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
-        private const val MAX_RECONNECTS = 2
+        private const val MAX_RECONNECTS = 6
         private const val OWNER_GRACE_WINDOW_MS = 3_500L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 3 / 5 // ~0.6 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks

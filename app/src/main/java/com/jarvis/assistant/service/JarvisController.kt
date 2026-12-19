@@ -149,6 +149,14 @@ class JarvisController private constructor(context: Context) {
 
     private fun startLiveSessionInternal() {
         if (activeSession != null) return
+        // Ensure the microphone foreground service + wake lock stay active for the entire
+        // live conversation so Android never revokes mic access when switching apps.
+        if (hasRecordAudioPermission()) {
+            runCatching {
+                val intent = Intent(appContext, JarvisForegroundService::class.java)
+                ContextCompat.startForegroundService(appContext, intent)
+            }
+        }
         val session = LiveVoiceSession(
             context = appContext,
             prefs = prefs,
@@ -180,6 +188,8 @@ class JarvisController private constructor(context: Context) {
                     onWakeDetected = { onWakePhraseDetected() },
                     onError = { err -> showTransientError(err) }
                 )
+            } else {
+                appContext.stopService(Intent(appContext, JarvisForegroundService::class.java))
             }
         }
     }
