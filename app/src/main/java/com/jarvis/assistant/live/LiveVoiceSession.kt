@@ -234,11 +234,12 @@ class LiveVoiceSession(
                 override fun onClosed(code: Int, reason: String) {
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
-                    // Auto-reconnect on unexpected/server-side closes so the mic never drops to standby.
+                    // Auto-reconnect seamlessly across long (1h+) sessions and server rotations.
                     if (reconnectCount < MAX_RECONNECTS) {
+                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(2_000L)
                         reconnectCount++
                         scope.launch {
-                            delay(400L)
+                            delay(backoffMs)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                         return
@@ -254,9 +255,10 @@ class LiveVoiceSession(
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
                     if (isTransient && reconnectCount < MAX_RECONNECTS) {
+                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(2_000L)
                         reconnectCount++
                         scope.launch {
-                            delay(400L)
+                            delay(backoffMs)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     } else {
@@ -395,7 +397,7 @@ class LiveVoiceSession(
 
     companion object {
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.03f
-        private const val MAX_RECONNECTS = 6
+        private const val MAX_RECONNECTS = 30
         private const val OWNER_GRACE_WINDOW_MS = 8_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks

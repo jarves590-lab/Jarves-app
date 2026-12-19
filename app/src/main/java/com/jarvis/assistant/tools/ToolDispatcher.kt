@@ -78,20 +78,16 @@ class ToolDispatcher(
             )
         }
 
-        if (name != "task_done" && stepsUsed >= MAX_STEPS) {
-            return recordAndReturn(
-                name,
-                fail("step_limit", "Reached the 25-step task budget. Tell the user where you stopped.")
-            )
-        }
-
+        // Reset repeat guard automatically on wait/inspect_screen, and allow up to 6 repeated
+        // actions (e.g. scrolling long lists or tapping Next multiple times).
         val actionSig = buildRepeatSignature(name, args)
-        if (actionSig == lastActionSignature && name != "wait" && name != "inspect_screen") {
+        if (actionSig == lastActionSignature && name != "wait" && name != "inspect_screen" && name != "scroll") {
             repeatCount++
-            if (repeatCount >= 3) {
+            if (repeatCount >= 6) {
+                repeatCount = 0
                 return recordAndReturn(
                     name,
-                    fail("stuck", "Repeated the same action 3 times. Try something else or ask the user.")
+                    fail("stuck", "Repeated the same action 6 times with no progress. Try a different approach.")
                 )
             }
         } else {
@@ -340,7 +336,6 @@ class ToolDispatcher(
     }
 
     companion object {
-        private const val MAX_STEPS = 25
         private const val TOOL_TIMEOUT_SECONDS = 8L
         private const val FILE_TOOL_TIMEOUT_SECONDS = 15L
         private const val MAX_AUDIT_ENTRIES = 50
