@@ -131,7 +131,11 @@ class JarvisController private constructor(context: Context) {
                 showTransientError("add your api key in settings")
                 return@execute
             }
+            val wasWakeRunning = wakeWordEngine.isRunning()
             wakeWordEngine.stopSync()
+            if (wasWakeRunning) {
+                runCatching { Thread.sleep(120L) } // Let OEM audio HAL cleanly release mic.
+            }
             startLiveSessionInternal()
         }
     }

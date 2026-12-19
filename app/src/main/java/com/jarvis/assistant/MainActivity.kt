@@ -71,11 +71,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var controller: JarvisController
     private var showBatteryPrompt by mutableStateOf(false)
 
+    private var pendingStartAfterMicPerm = false
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
         controller.syncWakeWordServiceState()
         maybeShowBatteryPrompt()
+        if (pendingStartAfterMicPerm && results[Manifest.permission.RECORD_AUDIO] == true) {
+            pendingStartAfterMicPerm = false
+            controller.toggleManualSession()
+        } else {
+            pendingStartAfterMicPerm = false
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,7 +134,18 @@ class MainActivity : ComponentActivity() {
                                 audioLevel = audioLevel,
                                 hasApiKey = hasApiKey,
                                 transientError = transientError,
-                                onOrbTap = { controller.toggleManualSession() },
+                                onOrbTap = {
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!hasMic) {
+                                        pendingStartAfterMicPerm = true
+                                        permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                                    } else {
+                                        controller.toggleManualSession()
+                                    }
+                                },
                                 onOpenSettings = { route = Route.SETTINGS }
                             )
 

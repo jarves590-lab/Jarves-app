@@ -73,17 +73,42 @@ class MicRecorder {
             var noiseFloor = 0.008f
             var gateOpenUntilMs = 0L
             var consecutiveZeroChunks = 0
+            var consecutiveErrorReads = 0
             var activeRecord: AudioRecord = startedRecord
             var switchedToMicFallback = false
+            var reopenAttempts = 0
 
             while (running.get()) {
                 val read = readFullChunk(activeRecord, buffer)
                 if (read <= 0) {
+                    if (read < 0) {
+                        consecutiveErrorReads++
+                        // Auto-recover if Android audio server killed/revoked the AudioRecord mid-session.
+                        if (consecutiveErrorReads >= 10 && reopenAttempts < 5) {
+                            reopenAttempts++
+                            consecutiveErrorReads = 0
+                            Thread.sleep(120L)
+                            val revived = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                                ?: openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
+                                ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
+                            if (revived != null) {
+                                runCatching { activeRecord.stop() }
+                                runCatching { activeRecord.release() }
+                                activeRecord = revived
+                                audioRecord = revived
+                                enableAudioEffects(revived.audioSessionId)
+                                hpPrevX = 0f
+                                hpPrevY = 0f
+                                continue
+                            }
+                        }
+                    }
                     if (running.get()) {
                         Thread.sleep(5)
                     }
                     continue
                 }
+                consecutiveErrorReads = 0
 
                 // Auto-recover if Android HAL returns pure digital zeros (silenced mic).
                 if (isAllDigitalZero(buffer, read)) {
