@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.JarvisPreferences
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,10 +16,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Offline wake-word listener using Vosk constrained grammar on a custom 16 kHz AudioRecord.
  * Must be stopped synchronously via stopSync() before starting a Gemini Live session.
  */
-class WakeWordEngine(private val context: Context) {
+class WakeWordEngine(
+    private val context: Context,
+    private val prefs: JarvisPreferences
+) {
 
     private val running = AtomicBoolean(false)
     private val lock = Any()
+    private val speakerVerifier = SpeakerVerifier()
+    private val ringBuffer = SpeakerVerifier.PcmRingBuffer(SAMPLE_RATE * 2 * 2) // 2 seconds
 
     private var recordThread: Thread? = null
     private var audioRecord: AudioRecord? = null
@@ -69,6 +75,7 @@ class WakeWordEngine(private val context: Context) {
             running.set(true)
 
             val thread = Thread({
+                ringBuffer.clear()
                 val buffer = ByteArray(READ_BYTES)
                 while (running.get()) {
                     val read = record.read(buffer, 0, buffer.size)
@@ -76,13 +83,20 @@ class WakeWordEngine(private val context: Context) {
                         if (running.get()) Thread.sleep(10)
                         continue
                     }
+                    ringBuffer.append(buffer, read)
                     // Ignore partialResult completely; only fire on finalized exact matches.
                     if (rec.acceptWaveForm(buffer, read)) {
                         val text = extractText(rec.result)
                         if (text in JarvisConstants.WAKE_PHRASES) {
-                            running.set(false)
-                            onWakeDetected()
-                            break
+                            val ownerPrint = if (prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
+                            val allowed = ownerPrint == null ||
+                                speakerVerifier.isOwner(ringBuffer.snapshot(), ownerPrint)
+                            if (allowed) {
+                                running.set(false)
+                                onWakeDetected()
+                                break
+                            }
+                            // Non-owner voice detected: silently ignore and keep listening.
                         }
                     }
                 }

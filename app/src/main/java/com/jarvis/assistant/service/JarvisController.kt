@@ -32,7 +32,7 @@ class JarvisController private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val micExecutor = Executors.newSingleThreadExecutor()
 
-    private val wakeWordEngine = WakeWordEngine(appContext)
+    private val wakeWordEngine = WakeWordEngine(appContext, prefs)
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
         prefs = prefs,

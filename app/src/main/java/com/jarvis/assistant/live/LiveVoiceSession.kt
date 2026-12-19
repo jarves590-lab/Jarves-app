@@ -10,6 +10,7 @@ import com.jarvis.assistant.audio.PcmPlayer
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.tools.ToolDispatcher
 import com.jarvis.assistant.ui.orb.OrbState
+import com.jarvis.assistant.wake.SpeakerVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +59,14 @@ class LiveVoiceSession(
     private val toolRunning = AtomicBoolean(false)
     private val pendingVoiceReconnect = AtomicBoolean(false)
 
+    private val speakerVerifier = SpeakerVerifier()
+    private val preRollChunks = ArrayList<ByteArray>(8)
+    private var preRollBytes = 0
+    @Volatile
+    private var ownerVerifiedUntilMs = 0L
+    @Volatile
+    private var lastMicLevel = 0f
+
     @Volatile
     private var currentState: OrbState = OrbState.LISTENING
     @Volatile
@@ -89,12 +98,16 @@ class LiveVoiceSession(
         val micStarted = micRecorder.start(
             onChunk = { pcm ->
                 if (active.get() && setupCompleted) {
-                    client?.sendAudioChunk(pcm)
+                    forwardChunkIfOwner(pcm)
                 }
             },
             onLevel = { level ->
+                lastMicLevel = level
                 if (level > SPEECH_ACTIVITY_THRESHOLD) {
-                    markActivity()
+                    val locked = prefs.isVoiceLockEnabled() && prefs.getVoiceprint() != null
+                    if (!locked || SystemClock.elapsedRealtime() <= ownerVerifiedUntilMs) {
+                        markActivity()
+                    }
                 }
                 if (currentState == OrbState.LISTENING) {
                     onAudioLevel(level)
@@ -132,7 +145,8 @@ class LiveVoiceSession(
 
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
-            language = prefs.getLanguage()
+            language = prefs.getLanguage(),
+            trainingNotes = prefs.getTrainingNotes()
         )
 
         newClient.connect(
@@ -291,6 +305,57 @@ class LiveVoiceSession(
         }
     }
 
+    private fun forwardChunkIfOwner(pcm: ByteArray) {
+        val ownerPrint = if (prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
+        if (ownerPrint == null) {
+            client?.sendAudioChunk(pcm)
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (now <= ownerVerifiedUntilMs) {
+            if (lastMicLevel > SPEECH_ACTIVITY_THRESHOLD) {
+                ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
+            }
+            client?.sendAudioChunk(pcm)
+            return
+        }
+
+        // Not currently in verified window: only buffer chunks when speech is active.
+        if (lastMicLevel <= SPEECH_ACTIVITY_THRESHOLD) {
+            preRollChunks.clear()
+            preRollBytes = 0
+            return
+        }
+
+        preRollChunks.add(pcm.copyOf())
+        preRollBytes += pcm.size
+        if (preRollBytes >= VERIFY_MIN_BYTES) {
+            val combined = ByteArray(preRollBytes)
+            var off = 0
+            for (c in preRollChunks) {
+                System.arraycopy(c, 0, combined, off, c.size)
+                off += c.size
+            }
+            val matched = speakerVerifier.isOwner(combined, ownerPrint)
+            if (matched) {
+                ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
+                markActivity()
+                for (c in preRollChunks) {
+                    client?.sendAudioChunk(c)
+                }
+                preRollChunks.clear()
+                preRollBytes = 0
+            } else {
+                // Non-owner voice detected: drop oldest chunk and keep listening smoothly.
+                while (preRollChunks.size > 2) {
+                    val dropped = preRollChunks.removeAt(0)
+                    preRollBytes -= dropped.size
+                }
+            }
+        }
+    }
+
     private fun markActivity() {
         lastActivityMs = SystemClock.elapsedRealtime()
     }
@@ -304,5 +369,7 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = 10_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
         private const val MAX_RECONNECTS = 2
+        private const val OWNER_GRACE_WINDOW_MS = 3_500L
+        private const val VERIFY_MIN_BYTES = 16_000 * 2 * 3 / 5 // ~0.6 s of 16 kHz mono PCM
     }
 }

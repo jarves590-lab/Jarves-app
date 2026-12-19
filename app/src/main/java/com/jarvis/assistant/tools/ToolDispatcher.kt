@@ -152,6 +152,8 @@ class ToolDispatcher(
                 rows = FileTools.parseStringRows(args.arr("rows")),
                 openAfterSave = args.bool("open_after_save", false)
             )
+            "remember_training" -> handleRememberTraining(args.str("note"))
+            "forget_training" -> handleForgetTraining(args.str("query"))
             "set_voice" -> handleSetVoice(args.str("name"))
             "task_done" -> {
                 val summary = args.str("summary")
@@ -162,6 +164,28 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleRememberTraining(rawNote: String): JsonObject {
+        val saved = prefs.addTrainingNote(rawNote)
+        return if (saved) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Saved to permanent training memory.")
+                addProperty("total_notes", prefs.getTrainingNotes().size)
+            }
+        } else {
+            fail("invalid_note", "Note cannot be empty.")
+        }
+    }
+
+    private fun handleForgetTraining(query: String): JsonObject {
+        val removed = prefs.forgetTrainingNoteMatching(query)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("removed", removed)
+            addProperty("message", if (removed > 0) "Removed $removed training note(s)." else "No matching note found.")
         }
     }
 

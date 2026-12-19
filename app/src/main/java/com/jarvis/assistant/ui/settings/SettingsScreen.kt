@@ -39,12 +39,16 @@ fun SettingsScreen(
     selectedVoice: String,
     wakeWordEnabled: Boolean,
     isDarkTheme: Boolean,
+    voiceLockStatus: String,
+    trainingNoteCount: Int,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
-    onOpenPhoneControlExplainer: () -> Unit
+    onOpenPhoneControlExplainer: () -> Unit,
+    onOpenVoiceLock: () -> Unit,
+    onOpenTraining: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
     val context = LocalContext.current
@@ -130,6 +134,22 @@ fun SettingsScreen(
             label = "phone control",
             value = if (accessibilityOn) "on" else "off",
             onClick = onOpenPhoneControlExplainer
+        )
+        HairlineDivider()
+
+        // Row 6 - voice lock (owner voice recognition)
+        SettingsActionRow(
+            label = "voice lock",
+            value = voiceLockStatus,
+            onClick = onOpenVoiceLock
+        )
+        HairlineDivider()
+
+        // Row 7 - training memory
+        SettingsActionRow(
+            label = "training memory",
+            value = "$trainingNoteCount notes",
+            onClick = onOpenTraining
         )
         HairlineDivider()
     }

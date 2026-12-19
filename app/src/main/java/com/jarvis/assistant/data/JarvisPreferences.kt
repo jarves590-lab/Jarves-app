@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +47,17 @@ class JarvisPreferences(context: Context) {
 
     private val _isDarkThemeFlow = MutableStateFlow(isDarkTheme())
     val isDarkThemeFlow: StateFlow<Boolean> = _isDarkThemeFlow.asStateFlow()
+
+    private val _voiceLockEnabledFlow = MutableStateFlow(isVoiceLockEnabled())
+    val voiceLockEnabledFlow: StateFlow<Boolean> = _voiceLockEnabledFlow.asStateFlow()
+
+    private val _hasVoiceprintFlow = MutableStateFlow(getVoiceprint() != null)
+    val hasVoiceprintFlow: StateFlow<Boolean> = _hasVoiceprintFlow.asStateFlow()
+
+    private val _trainingNotesFlow = MutableStateFlow(getTrainingNotes())
+    val trainingNotesFlow: StateFlow<List<String>> = _trainingNotesFlow.asStateFlow()
+
+    private val gson = Gson()
 
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
 
@@ -102,6 +115,100 @@ class JarvisPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply()
     }
 
+    // ---- Voice Lock (Owner Speaker Verification) ----
+
+    fun isVoiceLockEnabled(): Boolean = prefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
+
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_LOCK_ENABLED, enabled).apply()
+        _voiceLockEnabledFlow.value = enabled
+    }
+
+    fun getVoiceprint(): FloatArray? {
+        val raw = prefs.getString(KEY_VOICEPRINT_VECTOR, null) ?: return null
+        return runCatching {
+            val type = object : TypeToken<List<Float>>() {}.type
+            val list: List<Float> = gson.fromJson(raw, type) ?: return null
+            if (list.isEmpty()) null else list.toFloatArray()
+        }.getOrNull()
+    }
+
+    fun setVoiceprint(vector: FloatArray) {
+        val json = gson.toJson(vector.toList())
+        prefs.edit()
+            .putString(KEY_VOICEPRINT_VECTOR, json)
+            .putBoolean(KEY_VOICE_LOCK_ENABLED, true)
+            .apply()
+        _hasVoiceprintFlow.value = true
+        _voiceLockEnabledFlow.value = true
+    }
+
+    fun clearVoiceprint() {
+        prefs.edit()
+            .remove(KEY_VOICEPRINT_VECTOR)
+            .putBoolean(KEY_VOICE_LOCK_ENABLED, false)
+            .apply()
+        _hasVoiceprintFlow.value = false
+        _voiceLockEnabledFlow.value = false
+    }
+
+    // ---- Persistent Adaptive Training Memory ----
+
+    fun getTrainingNotes(): List<String> {
+        val raw = prefs.getString(KEY_TRAINING_NOTES, null) ?: return emptyList()
+        return runCatching {
+            val type = object : TypeToken<List<String>>() {}.type
+            gson.fromJson<List<String>>(raw, type).orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun addTrainingNote(rawNote: String): Boolean {
+        val note = rawNote.trim().take(300)
+        if (note.isEmpty()) return false
+        val current = getTrainingNotes().toMutableList()
+        // Deduplicate case-insensitively and move newest to end.
+        current.removeAll { it.equals(note, ignoreCase = true) }
+        current.add(note)
+        while (current.size > MAX_TRAINING_NOTES) {
+            current.removeAt(0)
+        }
+        saveTrainingNotes(current)
+        return true
+    }
+
+    @Synchronized
+    fun forgetTrainingNoteMatching(query: String): Int {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return 0
+        val current = getTrainingNotes()
+        val kept = current.filterNot { it.lowercase().contains(q) }
+        val removed = current.size - kept.size
+        if (removed > 0) saveTrainingNotes(kept)
+        return removed
+    }
+
+    @Synchronized
+    fun removeTrainingNoteAt(index: Int) {
+        val current = getTrainingNotes().toMutableList()
+        if (index in current.indices) {
+            current.removeAt(index)
+            saveTrainingNotes(current)
+        }
+    }
+
+    @Synchronized
+    fun clearTrainingNotes() {
+        saveTrainingNotes(emptyList())
+    }
+
+    private fun saveTrainingNotes(notes: List<String>) {
+        prefs.edit().putString(KEY_TRAINING_NOTES, gson.toJson(notes)).apply()
+        _trainingNotesFlow.value = notes
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -126,5 +233,9 @@ class JarvisPreferences(context: Context) {
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+        private const val KEY_VOICE_LOCK_ENABLED = "voice_lock_enabled"
+        private const val KEY_VOICEPRINT_VECTOR = "owner_voiceprint_vector"
+        private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
+        private const val MAX_TRAINING_NOTES = 50
     }
 }

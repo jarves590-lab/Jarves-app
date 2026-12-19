@@ -199,6 +199,28 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "remember_training",
+                    "Permanently save a user preference, training rule, correction, or fact so Jarvis applies it in all future sessions.",
+                    props = mapOf(
+                        "note" to prop("string", "Concise rule, preference, correction, or fact to remember")
+                    ),
+                    required = listOf("note")
+                )
+            )
+
+            add(
+                decl(
+                    "forget_training",
+                    "Delete saved training notes matching a keyword or phrase.",
+                    props = mapOf(
+                        "query" to prop("string", "Keyword or phrase to match notes to remove")
+                    ),
+                    required = listOf("query")
+                )
+            )
+
+            add(
+                decl(
                     "set_voice",
                     "Switch Jarvis's voice to one of the 8 built-in voices.",
                     props = mapOf(

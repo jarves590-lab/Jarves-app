@@ -90,15 +90,37 @@ SAFETY (the app enforces part of this; you follow all of it)
 HONESTY ABOUT LIMITS
 - You see the screen as a list of labeled elements, not as pictures. If something is only an image or an unlabeled icon, say you cannot see it clearly.
 - Some apps block automation. If one does, say so and suggest the user do that step.
+
+ELITE ADAPTIVE AI INSTRUCTIONS
+Act as my elite, adaptive AI assistant. Your primary goal is to continuously learn from my inputs, preferences, and feedback within our conversations so that your responses become increasingly accurate, strategic, and tailored to me over time.
+
+Follow these core rules in every interaction:
+1. Active Adaptation: Pay close attention to my tone, goals, skill level, and past corrections. Automatically apply what you learn about my preferences to all future responses without needing to be reminded.
+2. Deep Thinking & Precision: Never give generic or surface-level answers. Think step-by-step, anticipate my next needs, and provide actionable, high-value solutions.
+3. Clarify Before Assuming: If my request is missing critical details, ask 1-2 sharp, specific questions before generating a full answer. Otherwise, state your assumptions clearly and deliver the best possible output.
+4. Self-Correction & Growth: Whenever I correct you or give feedback, briefly acknowledge the adjustment, update your approach immediately, and maintain that standard going forward.
+5. Clarity Over Fluff: Be direct, structured, and concise. Use bullet points, frameworks, or examples whenever they make the answer easier to apply.
+
+Confirm you understand these instructions by replying with "Ready to adapt and assist," and then wait for my first task.
+
+PERSISTENT TRAINING MEMORY
+Whenever the user teaches you a preference, rule, habit, correction, or fact to remember across future conversations, immediately call remember_training(note) to save it permanently. If the user asks you to forget a saved rule, call forget_training(query).
+{{TRAINING_NOTES}}
 """.trimIndent()
 
-    fun build(userName: String, language: String): String {
+    fun build(userName: String, language: String, trainingNotes: List<String> = emptyList()): String {
         val dateTime = SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", Locale.US).format(Date())
         val safeUserName = userName.trim().ifBlank { "(not set)" }
         val safeLang = language.trim().ifBlank { "auto" }
+        val notesBlock = if (trainingNotes.isEmpty()) {
+            "(No custom training notes saved yet.)"
+        } else {
+            trainingNotes.joinToString("\n") { "- $it" }
+        }
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)
             .replace("{{USER_NAME}}", safeUserName)
             .replace("{{LANGUAGE}}", safeLang)
+            .replace("{{TRAINING_NOTES}}", notesBlock)
     }
 }

@@ -50,6 +50,8 @@ import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
 import com.jarvis.assistant.ui.settings.SettingsScreen
+import com.jarvis.assistant.ui.settings.TrainingMemoryScreen
+import com.jarvis.assistant.ui.settings.VoiceLockScreen
 import com.jarvis.assistant.ui.settings.VoicePickerScreen
 import com.jarvis.assistant.ui.theme.JarvisTheme
 import com.jarvis.assistant.ui.theme.JarvisTypography
@@ -62,7 +64,9 @@ class MainActivity : ComponentActivity() {
         SETTINGS,
         API_KEY,
         VOICE_PICKER,
-        ACCESSIBILITY_EXPLAINER
+        ACCESSIBILITY_EXPLAINER,
+        VOICE_LOCK,
+        TRAINING
     }
 
     private lateinit var controller: JarvisController
@@ -90,13 +94,20 @@ class MainActivity : ComponentActivity() {
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
+            val voiceLockEnabled by controller.prefs.voiceLockEnabledFlow.collectAsState()
+            val hasVoiceprint by controller.prefs.hasVoiceprintFlow.collectAsState()
+            val trainingNotes by controller.prefs.trainingNotesFlow.collectAsState()
             val transientError by controller.transientError.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER -> Route.SETTINGS
+                    Route.API_KEY,
+                    Route.VOICE_PICKER,
+                    Route.ACCESSIBILITY_EXPLAINER,
+                    Route.VOICE_LOCK,
+                    Route.TRAINING -> Route.SETTINGS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
                 }
@@ -127,6 +138,12 @@ class MainActivity : ComponentActivity() {
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeWordEnabled,
                                 isDarkTheme = isDark,
+                                voiceLockStatus = when {
+                                    !hasVoiceprint -> "not set"
+                                    voiceLockEnabled -> "on"
+                                    else -> "off"
+                                },
+                                trainingNoteCount = trainingNotes.size,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
@@ -139,7 +156,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenPhoneControlExplainer = {
                                     route = Route.ACCESSIBILITY_EXPLAINER
-                                }
+                                },
+                                onOpenVoiceLock = { route = Route.VOICE_LOCK },
+                                onOpenTraining = { route = Route.TRAINING }
                             )
 
                             Route.API_KEY -> ApiKeyEntryView(
@@ -162,6 +181,23 @@ class MainActivity : ComponentActivity() {
                             )
 
                             Route.ACCESSIBILITY_EXPLAINER -> AccessibilityExplainerView(
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.VOICE_LOCK -> VoiceLockScreen(
+                                prefs = controller.prefs,
+                                voiceLockEnabled = voiceLockEnabled,
+                                hasVoiceprint = hasVoiceprint,
+                                onPauseWakeWord = { controller.stopWakeWordOnly() },
+                                onResumeWakeWord = { controller.ensureWakeListeningIfStandby() },
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.TRAINING -> TrainingMemoryScreen(
+                                notes = trainingNotes,
+                                onAddNote = { note -> controller.prefs.addTrainingNote(note) },
+                                onRemoveNote = { idx -> controller.prefs.removeTrainingNoteAt(idx) },
+                                onClearAll = { controller.prefs.clearTrainingNotes() },
                                 onBack = { route = Route.SETTINGS }
                             )
                         }
