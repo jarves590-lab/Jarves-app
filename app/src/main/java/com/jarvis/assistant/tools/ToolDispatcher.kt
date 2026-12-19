@@ -23,7 +23,8 @@ class ToolDispatcher(
     context: Context,
     private val prefs: JarvisPreferences,
     private val onVoiceSwitched: (String) -> Unit,
-    private val onPauseRequested: () -> Unit = {}
+    private val onPauseRequested: () -> Unit = {},
+    private val onLeaveRequested: () -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -71,7 +72,7 @@ class ToolDispatcher(
         }
 
         // Security rule: never perform any action while the screen is off or phone is locked.
-        if (name != "task_done" && name != "pause_jarvis" && !isDeviceUnlocked()) {
+        if (name != "task_done" && name != "pause_jarvis" && name != "leave_session" && !isDeviceUnlocked()) {
             return recordAndReturn(
                 name,
                 fail("device_locked", "Phone screen is off or locked. Tell the user to unlock the phone first.")
@@ -145,6 +146,7 @@ class ToolDispatcher(
             "remember_training" -> "training saved"
             "forget_training" -> "training updated"
             "set_voice" -> "voice: ${args.str("name")}"
+            "leave_session" -> "leaving session"
             "pause_jarvis" -> "paused (say hey jarvis)"
             "task_done" -> "done"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
@@ -223,6 +225,14 @@ class ToolDispatcher(
             "remember_training" -> handleRememberTraining(args.str("note"))
             "forget_training" -> handleForgetTraining(args.str("query"))
             "set_voice" -> handleSetVoice(args.str("name"))
+            "leave_session" -> {
+                resetTaskState()
+                onLeaveRequested()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", "Say one very short goodbye in the user's language. The live session and microphone are disconnecting now.")
+                }
+            }
             "pause_jarvis" -> {
                 resetTaskState()
                 onPauseRequested()

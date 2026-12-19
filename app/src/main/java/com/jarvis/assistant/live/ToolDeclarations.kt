@@ -259,6 +259,13 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "leave_session",
+                    "End the live session completely and immediately disconnect/release the microphone. Use when the user says to leave the live session, says goodbye, or says they will call Jarvis later when needed."
+                )
+            )
+
+            add(
+                decl(
                     "pause_jarvis",
                     "Enter quiet standby mode immediately so the user can talk freely with friends or others without Jarvis speaking or taking any actions. Jarvis stays completely silent until the user says 'Hey Jarvis'."
                 )

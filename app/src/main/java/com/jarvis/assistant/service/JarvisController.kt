@@ -41,6 +41,9 @@ class JarvisController private constructor(context: Context) {
         },
         onPauseRequested = {
             pauseForConversation()
+        },
+        onLeaveRequested = {
+            leaveSessionAndReleaseMic()
         }
     )
 
@@ -60,6 +63,8 @@ class JarvisController private constructor(context: Context) {
     private var activeSession: LiveVoiceSession? = null
     @Volatile
     private var wakeRequiredAfterPause = false
+    @Volatile
+    private var fullLeaveRequested = false
     private var errorClearJob: Job? = null
 
     fun syncWakeWordServiceState() {
@@ -101,6 +106,7 @@ class JarvisController private constructor(context: Context) {
     fun toggleManualSession() {
         micExecutor.execute {
             wakeRequiredAfterPause = false
+            fullLeaveRequested = false
             val running = activeSession
             if (running != null) {
                 running.stop()
@@ -119,7 +125,28 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    fun leaveSessionAndReleaseMic() {
+        wakeRequiredAfterPause = false
+        fullLeaveRequested = true
+        scope.launch {
+            // Brief window so Jarvis's short goodbye plays before releasing the mic immediately.
+            delay(2_200L)
+            micExecutor.execute {
+                activeSession?.stop()
+                activeSession = null
+                wakeWordEngine.stopSync()
+                _orbState.value = OrbState.STANDBY
+                _audioLevel.value = 0f
+                _phoneTaskRunning.value = false
+                runCatching {
+                    appContext.stopService(Intent(appContext, JarvisForegroundService::class.java))
+                }
+            }
+        }
+    }
+
     fun pauseForConversation() {
+        fullLeaveRequested = false
         wakeRequiredAfterPause = true
         scope.launch {
             // Brief grace delay so any short acknowledgement finishes before disconnecting.
@@ -200,7 +227,10 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
-            val shouldWakeListen = (prefs.isWakeWordEnabled() || wakeRequiredAfterPause) && hasRecordAudioPermission()
+            val shouldWakeListen = !fullLeaveRequested &&
+                (prefs.isWakeWordEnabled() || wakeRequiredAfterPause) &&
+                hasRecordAudioPermission()
+            fullLeaveRequested = false
             if (shouldWakeListen) {
                 JarvisForegroundService.updateNotificationState(appContext, taskRunning = false)
                 wakeWordEngine.start(
