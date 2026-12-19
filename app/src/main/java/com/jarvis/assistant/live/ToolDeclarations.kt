@@ -256,6 +256,17 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "set_model",
+                    "Switch the active Gemini AI model used for live voice conversations.",
+                    props = mapOf(
+                        "model" to prop("string", "Gemini Live model ID (e.g. gemini-3.1-flash-live-preview)")
+                    ),
+                    required = listOf("model")
+                )
+            )
+
+            add(
+                decl(
                     "set_voice",
                     "Switch Jarvis's voice to one of the 8 built-in voices.",
                     props = mapOf(

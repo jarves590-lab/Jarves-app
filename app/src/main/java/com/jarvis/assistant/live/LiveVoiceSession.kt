@@ -182,6 +182,7 @@ class LiveVoiceSession(
             systemInstruction = prompt,
             includeTools = true,
             resumptionHandle = resumptionHandle,
+            modelName = prefs.getModel(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     setupCompleted = true

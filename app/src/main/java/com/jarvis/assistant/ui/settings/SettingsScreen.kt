@@ -37,6 +37,7 @@ import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 fun SettingsScreen(
     maskedApiKey: String,
     selectedVoice: String,
+    selectedModel: String,
     wakeWordEnabled: Boolean,
     isDarkTheme: Boolean,
     voiceLockStatus: String,
@@ -44,6 +45,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onOpenModelPicker: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit,
@@ -94,6 +96,14 @@ fun SettingsScreen(
             label = "voice",
             value = selectedVoice.lowercase(),
             onClick = onOpenVoicePicker
+        )
+        HairlineDivider()
+
+        // Row 2b - ai model
+        SettingsActionRow(
+            label = "ai model",
+            value = selectedModel.removePrefix("models/").take(20),
+            onClick = onOpenModelPicker
         )
         HairlineDivider()
 

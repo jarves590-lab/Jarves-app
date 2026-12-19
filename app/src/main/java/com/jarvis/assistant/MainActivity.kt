@@ -48,6 +48,7 @@ import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
+import com.jarvis.assistant.ui.settings.ModelPickerScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
 import com.jarvis.assistant.ui.settings.TrainingMemoryScreen
 import com.jarvis.assistant.ui.settings.VoiceLockScreen
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
         SETTINGS,
         API_KEY,
         VOICE_PICKER,
+        MODEL_PICKER,
         ACCESSIBILITY_EXPLAINER,
         VOICE_LOCK,
         TRAINING
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
+            val selectedModel by controller.prefs.modelFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val voiceLockEnabled by controller.prefs.voiceLockEnabledFlow.collectAsState()
             val hasVoiceprint by controller.prefs.hasVoiceprintFlow.collectAsState()
@@ -102,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 route = when (route) {
                     Route.API_KEY,
                     Route.VOICE_PICKER,
+                    Route.MODEL_PICKER,
                     Route.ACCESSIBILITY_EXPLAINER,
                     Route.VOICE_LOCK,
                     Route.TRAINING -> Route.SETTINGS
@@ -133,6 +137,7 @@ class MainActivity : ComponentActivity() {
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
                                 selectedVoice = selectedVoice,
+                                selectedModel = selectedModel,
                                 wakeWordEnabled = wakeWordEnabled,
                                 isDarkTheme = isDark,
                                 voiceLockStatus = when {
@@ -144,6 +149,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onOpenModelPicker = { route = Route.MODEL_PICKER },
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
@@ -174,6 +180,12 @@ class MainActivity : ComponentActivity() {
                                 prefs = controller.prefs,
                                 selectedVoice = selectedVoice,
                                 onSelectVoice = { voice -> controller.prefs.setVoice(voice) },
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.MODEL_PICKER -> ModelPickerScreen(
+                                selectedModel = selectedModel,
+                                onSelectModel = { model -> controller.prefs.setModel(model) },
                                 onBack = { route = Route.SETTINGS }
                             )
 

@@ -151,6 +151,7 @@ class ToolDispatcher(
             "call_contact" -> "calling: ${args.str("name")}"
             "remember_training" -> "training saved"
             "forget_training" -> "training updated"
+            "set_model" -> "model updated"
             "set_voice" -> "voice: ${args.str("name")}"
             "leave_session" -> "leaving session"
             "pause_jarvis" -> "paused (say hey jarvis)"
@@ -234,6 +235,20 @@ class ToolDispatcher(
             )
             "remember_training" -> handleRememberTraining(args.str("note"))
             "forget_training" -> handleForgetTraining(args.str("query"))
+            "set_model" -> {
+                val raw = args.str("model")
+                if (raw.isBlank()) {
+                    fail("invalid_model", "Provide a Gemini model ID.")
+                } else {
+                    prefs.setModel(raw)
+                    onVoiceSwitched(prefs.getVoice()) // Reconnect quietly on next turn with new model.
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("model", prefs.getModel())
+                        addProperty("message", "Switched AI model to ${prefs.getModel().removePrefix("models/")}.")
+                    }
+                }
+            }
             "set_voice" -> handleSetVoice(args.str("name"))
             "leave_session" -> {
                 resetTaskState()

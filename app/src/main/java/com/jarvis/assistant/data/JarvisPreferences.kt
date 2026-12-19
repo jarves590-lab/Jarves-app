@@ -42,6 +42,9 @@ class JarvisPreferences(context: Context) {
     private val _voiceFlow = MutableStateFlow(getVoice())
     val voiceFlow: StateFlow<String> = _voiceFlow.asStateFlow()
 
+    private val _modelFlow = MutableStateFlow(getModel())
+    val modelFlow: StateFlow<String> = _modelFlow.asStateFlow()
+
     private val _wakeWordEnabledFlow = MutableStateFlow(isWakeWordEnabled())
     val wakeWordEnabledFlow: StateFlow<Boolean> = _wakeWordEnabledFlow.asStateFlow()
 
@@ -89,6 +92,19 @@ class JarvisPreferences(context: Context) {
         if (voiceName !in JarvisConstants.ALL_VOICES) return
         prefs.edit().putString(KEY_VOICE, voiceName).apply()
         _voiceFlow.value = voiceName
+    }
+
+    fun getModel(): String {
+        val saved = prefs.getString(KEY_MODEL, JarvisConstants.GEMINI_MODEL)?.trim()
+        return if (!saved.isNullOrBlank()) saved else JarvisConstants.GEMINI_MODEL
+    }
+
+    fun setModel(rawModel: String) {
+        val trimmed = rawModel.trim()
+        if (trimmed.isEmpty()) return
+        val normalized = if (trimmed.startsWith("models/")) trimmed else "models/$trimmed"
+        prefs.edit().putString(KEY_MODEL, normalized).apply()
+        _modelFlow.value = normalized
     }
 
     fun isWakeWordEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_WORD, true)
@@ -242,6 +258,7 @@ class JarvisPreferences(context: Context) {
         private const val SETTINGS_PREFS_NAME = "jarvis_settings"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_VOICE = "selected_voice"
+        private const val KEY_MODEL = "selected_model"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_USER_NAME = "user_name"

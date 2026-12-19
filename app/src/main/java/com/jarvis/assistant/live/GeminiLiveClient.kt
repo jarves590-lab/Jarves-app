@@ -47,6 +47,7 @@ class GeminiLiveClient(
         systemInstruction: String,
         includeTools: Boolean,
         resumptionHandle: String? = null,
+        modelName: String = JarvisConstants.GEMINI_MODEL,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -54,7 +55,7 @@ class GeminiLiveClient(
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools, resumptionHandle)
+                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools, resumptionHandle, modelName)
                 ws.send(gson.toJson(setupPayload))
             }
 
@@ -228,7 +229,8 @@ class GeminiLiveClient(
         voiceName: String,
         systemInstructionText: String,
         includeTools: Boolean,
-        resumptionHandle: String? = null
+        resumptionHandle: String? = null,
+        modelName: String = JarvisConstants.GEMINI_MODEL
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -240,7 +242,7 @@ class GeminiLiveClient(
         }
 
         val setup = JsonObject().apply {
-            addProperty("model", JarvisConstants.GEMINI_MODEL)
+            addProperty("model", modelName.ifBlank { JarvisConstants.GEMINI_MODEL })
             add("generationConfig", generationConfig)
             if (systemInstructionText.isNotBlank()) {
                 val sysParts = JsonArray().apply {
