@@ -1,7 +1,9 @@
 package com.jarvis.assistant.tools
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
+import android.os.PowerManager
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
@@ -25,9 +27,10 @@ class ToolDispatcher(
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
 
-    private val screenInspector = ScreenInspector(context.applicationContext)
-    private val directTools = DirectTools(context.applicationContext)
-    private val fileTools = FileTools(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val screenInspector = ScreenInspector(appContext)
+    private val directTools = DirectTools(appContext)
+    private val fileTools = FileTools(appContext)
     private val executor = Executors.newSingleThreadExecutor()
 
     private val cancelled = AtomicBoolean(false)
@@ -51,13 +54,27 @@ class ToolDispatcher(
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
-            "open_app", "open_url", "call_contact"
+            "open_app", "open_url", "call_contact", "device_setting"
         )
+    }
+
+    private fun isDeviceUnlocked(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        return pm.isInteractive && !km.isKeyguardLocked
     }
 
     fun dispatch(name: String, args: JsonObject): JsonObject {
         if (cancelled.get()) {
             return recordAndReturn(name, fail("cancelled", "Stopped by user."))
+        }
+
+        // Security rule: never perform any action while the screen is off or phone is locked.
+        if (name != "task_done" && !isDeviceUnlocked()) {
+            return recordAndReturn(
+                name,
+                fail("device_locked", "Phone screen is off or locked. Tell the user to unlock the phone first.")
+            )
         }
 
         if (name != "task_done" && stepsUsed >= MAX_STEPS) {
@@ -124,6 +141,7 @@ class ToolDispatcher(
                 "volume: $pct"
             }
             "set_flashlight" -> if (args.bool("on", false)) "flashlight: on" else "flashlight: off"
+            "device_setting" -> "setting: ${args.str("setting")}"
             "set_alarm" -> "alarm: %02d:%02d".format(args.int("hour", 0), args.int("minute", 0))
             "set_timer" -> "timer: ${args.int("seconds", 0)}s"
             "call_contact" -> "calling: ${args.str("name")}"
@@ -178,6 +196,10 @@ class ToolDispatcher(
                 direction = if (args.has("direction") && !args.get("direction").isJsonNull) args.str("direction") else null
             )
             "set_flashlight" -> directTools.setFlashlight(args.bool("on", false))
+            "device_setting" -> directTools.openDeviceSetting(
+                setting = args.str("setting"),
+                targetState = args.str("state").ifBlank { null }
+            )
             "set_alarm" -> directTools.setAlarm(
                 hour = args.int("hour", -1),
                 minute = args.int("minute", -1),

@@ -8,9 +8,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonObject
@@ -220,6 +222,75 @@ class DirectTools(private val context: Context) {
             ok("Calling $query")
         }.getOrElse {
             fail("call_failed", it.message ?: "Could not place call.")
+        }
+    }
+
+    fun openDeviceSetting(setting: String, targetState: String? = null): JsonObject {
+        val key = setting.trim().lowercase().replace(" ", "_").replace("-", "_")
+        val intent: Intent = when (key) {
+            "wifi", "wi_fi", "wlan" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_WIFI)
+            } else {
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+            }
+            "mobile_data", "data", "internet", "cellular" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            } else {
+                Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            }
+            "hotspot", "tethering", "wifi_hotspot" -> Intent().apply {
+                setClassName("com.android.settings", "com.android.settings.TetherSettings")
+            }
+            "bluetooth", "bt" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "airplane", "airplane_mode", "flight", "flight_mode" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            "location", "gps" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            "nfc" -> Intent(Settings.ACTION_NFC_SETTINGS)
+            "display", "brightness", "dark_mode", "night_mode", "auto_rotate", "rotation" ->
+                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            "sound", "ringtone", "vibrate", "silent", "volume_panel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_VOLUME)
+            } else {
+                Intent(Settings.ACTION_SOUND_SETTINGS)
+            }
+            "dnd", "do_not_disturb" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            "battery", "battery_saver", "power_saver" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            "quick_settings", "control_center" -> {
+                val svc = com.jarvis.assistant.service.JarvisAccessibilityService.instance
+                if (svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)) {
+                    val stateNote = targetState?.takeIf { it.isNotBlank() }?.let { " to set $it" }.orEmpty()
+                    return ok("Opened quick settings$stateNote. Inspect screen and toggle the requested switch.")
+                }
+                Intent(Settings.ACTION_SETTINGS)
+            }
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val launched = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrElse {
+            // Fallback for OEMs that rename TetherSettings or hide Settings.Panel.
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrElse {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }.getOrDefault(false)
+            }
+        }
+
+        return if (launched) {
+            val stateHint = targetState?.takeIf { it.isNotBlank() }?.let { " Target state: $it." }.orEmpty()
+            ok(
+                "Opened $key settings.$stateHint Now call inspect_screen and tap the toggle if needed.",
+                mapOf("setting" to key)
+            )
+        } else {
+            fail("settings_failed", "Could not open $key settings.")
         }
     }
 

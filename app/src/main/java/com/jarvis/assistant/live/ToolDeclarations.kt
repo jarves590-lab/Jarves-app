@@ -125,6 +125,25 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "device_setting",
+                    "Open or toggle phone device settings such as Wi-Fi, mobile data, hotspot, Bluetooth, airplane mode, location/GPS, NFC, display/brightness, dark mode, auto-rotate, sound, battery saver, or quick settings.",
+                    props = mapOf(
+                        "setting" to prop(
+                            "string",
+                            "Setting name: wifi, mobile_data, hotspot, bluetooth, airplane, location, nfc, brightness, dark_mode, auto_rotate, sound, dnd, battery_saver, quick_settings, or settings"
+                        ),
+                        "state" to prop(
+                            "string",
+                            "Optional target state: on, off, or open",
+                            listOf("on", "off", "open")
+                        )
+                    ),
+                    required = listOf("setting")
+                )
+            )
+
+            add(
+                decl(
                     "set_flashlight",
                     "Turn the device flashlight on or off.",
                     props = mapOf("on" to prop("boolean", "True for on, false for off")),
