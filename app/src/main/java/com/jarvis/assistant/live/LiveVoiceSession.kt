@@ -208,10 +208,13 @@ class LiveVoiceSession(
 
                 override fun onTurnComplete() {
                     markActivity()
+                    if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
+                        updateState(OrbState.LISTENING)
+                    }
                     if (pendingVoiceReconnect.getAndSet(false)) {
                         scope.launch {
                             pcmPlayer.awaitDrain(6_000L)
-                            if (active.get()) reconnectQuietly()
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     }
                 }
@@ -358,7 +361,11 @@ class LiveVoiceSession(
                 System.arraycopy(c, 0, combined, off, c.size)
                 off += c.size
             }
-            val matched = speakerVerifier.isOwner(combined, ownerPrint)
+            val matched = speakerVerifier.isOwner(
+                combined,
+                ownerPrint,
+                threshold = SpeakerVerifier.LIVE_SIMILARITY_THRESHOLD
+            )
             if (matched) {
                 ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
                 markActivity()
@@ -387,10 +394,10 @@ class LiveVoiceSession(
     }
 
     companion object {
-        private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
+        private const val SPEECH_ACTIVITY_THRESHOLD = 0.03f
         private const val MAX_RECONNECTS = 6
-        private const val OWNER_GRACE_WINDOW_MS = 3_500L
-        private const val VERIFY_MIN_BYTES = 16_000 * 2 * 3 / 5 // ~0.6 s of 16 kHz mono PCM
+        private const val OWNER_GRACE_WINDOW_MS = 8_000L
+        private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
     }
 }

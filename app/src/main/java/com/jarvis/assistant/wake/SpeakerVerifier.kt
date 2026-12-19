@@ -366,15 +366,16 @@ class SpeakerVerifier {
 
     companion object {
         const val SAMPLE_RATE = 16_000
-        const val DEFAULT_SIMILARITY_THRESHOLD = 0.78f
+        const val DEFAULT_SIMILARITY_THRESHOLD = 0.72f
+        const val LIVE_SIMILARITY_THRESHOLD = 0.62f
         private const val FRAME_SIZE = 400 // 25 ms
         private const val HOP_SIZE = 160 // 10 ms
         private const val FFT_SIZE = 512
         private const val NUM_MEL_FILTERS = 26
         private const val NUM_MFCC = 12
         private const val EMBEDDING_DIM = NUM_MFCC * 2 + 2
-        private const val MIN_SPEECH_RMS = 0.015f
-        private const val MIN_VOICED_FRAMES = 6
+        private const val MIN_SPEECH_RMS = 0.010f
+        private const val MIN_VOICED_FRAMES = 4
 
         private val HAMMING: FloatArray = FloatArray(FRAME_SIZE) { i ->
             (0.54 - 0.46 * cos(2.0 * PI * i / (FRAME_SIZE - 1))).toFloat()
