@@ -16,16 +16,42 @@ class JarvisAccessibilityService : AccessibilityService() {
     private var handlerThread: HandlerThread? = null
     private var serviceHandler: Handler? = null
 
+    @Volatile
+    var currentPackageName: String = ""
+        private set
+
+    @Volatile
+    var lastScreenChangeMs: Long = 0L
+        private set
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         val thread = HandlerThread("JarvisAccessibilityThread").apply { start() }
         handlerThread = thread
         serviceHandler = Handler(thread.looper)
         instance = this
+        // Capture current foreground app immediately when monitoring starts.
+        serviceHandler?.post {
+            runCatching {
+                rootInActiveWindow?.packageName?.toString()?.let { pkg ->
+                    currentPackageName = pkg
+                    lastScreenChangeMs = System.currentTimeMillis()
+                }
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Screen state is inspected on demand via rootInActiveWindow.
+        if (event == null) return
+        val pkg = event.packageName?.toString()
+        if (!pkg.isNullOrBlank()) {
+            currentPackageName = pkg
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            lastScreenChangeMs = System.currentTimeMillis()
+        }
     }
 
     override fun onInterrupt() {

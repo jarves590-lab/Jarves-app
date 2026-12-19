@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
@@ -66,6 +67,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var controller: JarvisController
     private var showBatteryPrompt by mutableStateOf(false)
+    private var showScreenMonitorPrompt by mutableStateOf(false)
+    private var screenMonitorDismissedThisLaunch = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -164,7 +167,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (showBatteryPrompt) {
+                    if (showScreenMonitorPrompt) {
+                        ScreenMonitoringOverlay(
+                            onEnable = {
+                                showScreenMonitorPrompt = false
+                                openAccessibilitySettings()
+                            },
+                            onDismiss = {
+                                screenMonitorDismissedThisLaunch = true
+                                showScreenMonitorPrompt = false
+                            }
+                        )
+                    } else if (showBatteryPrompt) {
                         BatteryExemptionOverlay(
                             onAllow = {
                                 controller.prefs.markBatteryPromptShown()
@@ -185,6 +199,22 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         controller.syncWakeWordServiceState()
+        updateScreenMonitorPromptState()
+    }
+
+    private fun updateScreenMonitorPromptState() {
+        val enabled = JarvisAccessibilityService.isEnabled(this)
+        if (enabled) {
+            showScreenMonitorPrompt = false
+        } else if (!screenMonitorDismissedThisLaunch) {
+            showScreenMonitorPrompt = true
+        }
+    }
+
+    private fun openAccessibilitySettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
     }
 
     private fun requestStartupPermissions() {
@@ -197,6 +227,7 @@ class MainActivity : ComponentActivity() {
         }
         if (missing.isEmpty()) {
             controller.syncWakeWordServiceState()
+            updateScreenMonitorPromptState()
             maybeShowBatteryPrompt()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
@@ -222,6 +253,78 @@ class MainActivity : ComponentActivity() {
         }
         runCatching { startActivity(intent) }.onFailure {
             runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+    }
+}
+
+@Composable
+private fun ScreenMonitoringOverlay(
+    onEnable: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.88f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.background)
+                .border(onePx, palette.divider)
+                .padding(22.dp)
+        ) {
+            Text(
+                text = "screen monitoring",
+                style = JarvisTypography.statusMono,
+                color = palette.primary
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Enable Jarvis in Accessibility settings so screen monitoring and phone control start automatically whenever you open the app.",
+                style = JarvisTypography.bodyLight,
+                color = palette.secondary
+            )
+            Spacer(modifier = Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "later",
+                    style = JarvisTypography.statusMono,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "enable",
+                    style = JarvisTypography.statusMono,
+                    color = palette.primary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onEnable
+                        )
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                )
+            }
         }
     }
 }
