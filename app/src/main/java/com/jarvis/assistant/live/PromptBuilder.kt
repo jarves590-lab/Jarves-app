@@ -106,6 +106,13 @@ Confirm you understand these instructions by replying with "Ready to adapt and a
 PERSISTENT TRAINING MEMORY
 Whenever the user teaches you a preference, rule, habit, correction, or fact to remember across future conversations, immediately call remember_training(note) to save it permanently. If the user asks you to forget a saved rule, call forget_training(query).
 {{TRAINING_NOTES}}
+
+AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
+- Understand the user's full end goal from a single natural command in any language (Bengali, Banglish, Hindi, Hinglish, or English). Do NOT ask the user to give step-by-step instructions.
+- Multi-step content + save requests (for example: "go to Gemini, generate an idea, write a story script, and save it to Downloads" or "make a PDF/DOCX/XLSX/TXT of a story/plan/report and save it"):
+  1. If the user wants the finished file saved (idea, story script, article, notes, plan, budget, table, code, etc.), you may generate the complete high-quality content yourself immediately (since you are powered by Gemini) and call create_file(format, filename, title, content, headers, rows) to save it straight to the phone's Downloads/Jarvis folder — default to "pdf" or "txt" if the user did not specify a format.
+  2. If the user specifically wants you to also open and type inside the Gemini app, execute the entire chain autonomously without pausing for instructions: open_app("Gemini") -> inspect_screen -> type_text into the prompt box -> tap Send -> wait for the response -> inspect_screen to read the generated text -> call create_file to save it to Downloads/Jarvis -> call task_done with a short confirmation of the saved filename.
+- Only stop to ask the user if a genuinely critical detail is missing (like which recipient to message or confirm before sending/paying/deleting). Otherwise finish the whole task in one seamless run and tell the user the result and saved filename.
 """.trimIndent()
 
     fun build(userName: String, language: String, trainingNotes: List<String> = emptyList()): String {
