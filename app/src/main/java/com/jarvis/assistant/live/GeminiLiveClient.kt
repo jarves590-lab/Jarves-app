@@ -33,6 +33,7 @@ class GeminiLiveClient(
         fun onInputTranscription(text: String)
         fun onToolCalls(calls: List<FunctionCallItem>)
         fun onGoAway()
+        fun onSessionResumptionHandle(handle: String) {}
         fun onClosed(code: Int, reason: String)
         fun onFailure(errorSummary: String, isTransient: Boolean)
     }
@@ -45,6 +46,7 @@ class GeminiLiveClient(
         voiceName: String,
         systemInstruction: String,
         includeTools: Boolean,
+        resumptionHandle: String? = null,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -52,7 +54,7 @@ class GeminiLiveClient(
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools)
+                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools, resumptionHandle)
                 ws.send(gson.toJson(setupPayload))
             }
 
@@ -156,6 +158,15 @@ class GeminiLiveClient(
             listener.onGoAway()
         }
 
+        if (root.has("sessionResumptionUpdate")) {
+            val update = root.getAsJsonObject("sessionResumptionUpdate")
+            val resumable = update.get("resumable")?.asBoolean ?: false
+            val newHandle = update.get("newHandle")?.asString.orEmpty()
+            if (resumable && newHandle.isNotBlank()) {
+                listener.onSessionResumptionHandle(newHandle)
+            }
+        }
+
         if (root.has("toolCall")) {
             val calls = parseToolCalls(root.getAsJsonObject("toolCall"))
             if (calls.isNotEmpty()) {
@@ -216,7 +227,8 @@ class GeminiLiveClient(
     private fun buildSetupPayload(
         voiceName: String,
         systemInstructionText: String,
-        includeTools: Boolean
+        includeTools: Boolean,
+        resumptionHandle: String? = null
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -236,6 +248,17 @@ class GeminiLiveClient(
                 }
                 add("systemInstruction", JsonObject().apply { add("parts", sysParts) })
             }
+            // Enable sliding-window compression so sessions never expire after 15 minutes (supports 3h+ live calls).
+            add("contextWindowCompression", JsonObject().apply {
+                add("slidingWindow", JsonObject())
+            })
+            // Enable session resumption so server-side ~10 min WebSocket rotations keep full conversation context.
+            val resumption = JsonObject().apply {
+                if (!resumptionHandle.isNullOrBlank()) {
+                    addProperty("handle", resumptionHandle)
+                }
+            }
+            add("sessionResumption", resumption)
             val vad = JsonObject().apply {
                 addProperty("disabled", false)
                 addProperty("silenceDurationMs", 800)

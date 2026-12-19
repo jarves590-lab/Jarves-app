@@ -78,6 +78,8 @@ class LiveVoiceSession(
     private var reconnectCount = 0
     @Volatile
     private var setupCompleted = false
+    @Volatile
+    private var resumptionHandle: String? = null
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -167,6 +169,7 @@ class LiveVoiceSession(
             voiceName = prefs.getVoice(),
             systemInstruction = prompt,
             includeTools = true,
+            resumptionHandle = resumptionHandle,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     setupCompleted = true
@@ -228,37 +231,41 @@ class LiveVoiceSession(
                 }
 
                 override fun onGoAway() {
-                    if (active.get()) reconnectQuietly()
+                    if (active.get() && !userStopped.get()) reconnectQuietly()
+                }
+
+                override fun onSessionResumptionHandle(handle: String) {
+                    resumptionHandle = handle
                 }
 
                 override fun onClosed(code: Int, reason: String) {
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
-                    // Auto-reconnect seamlessly across long (1h+) sessions and server rotations.
-                    if (reconnectCount < MAX_RECONNECTS) {
-                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(2_000L)
-                        reconnectCount++
-                        scope.launch {
-                            delay(backoffMs)
-                            if (active.get() && !userStopped.get()) reconnectQuietly()
-                        }
-                        return
+                    // Auto-reconnect indefinitely across 3h+ live sessions and server rotations.
+                    val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(3_000L)
+                    reconnectCount++
+                    scope.launch {
+                        delay(backoffMs)
+                        if (active.get() && !userStopped.get()) reconnectQuietly()
                     }
-                    if (code != 1000 && code != 1001) {
-                        val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
-                        onError(note.lowercase())
-                    }
-                    stopInternal(notify = true)
                 }
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
-                    if (isTransient && reconnectCount < MAX_RECONNECTS) {
-                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(2_000L)
+                    if (isTransient) {
+                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(3_000L)
                         reconnectCount++
                         scope.launch {
                             delay(backoffMs)
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
+                        }
+                    } else if (resumptionHandle != null && reconnectCount < 2) {
+                        // Retry once with a fresh handle in case the old resumption handle expired.
+                        resumptionHandle = null
+                        reconnectCount++
+                        scope.launch {
+                            delay(500L)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     } else {
@@ -318,6 +325,7 @@ class LiveVoiceSession(
         if (!active.getAndSet(false)) return
         silenceWatchJob?.cancel()
         silenceWatchJob = null
+        resumptionHandle = null
         synchronized(pendingSetupLock) { pendingSetupAudio.clear() }
         runCatching { client?.close(1000, "session_end") }
         client = null
@@ -397,7 +405,6 @@ class LiveVoiceSession(
 
     companion object {
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.03f
-        private const val MAX_RECONNECTS = 30
         private const val OWNER_GRACE_WINDOW_MS = 8_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
