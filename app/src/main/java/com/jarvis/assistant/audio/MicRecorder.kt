@@ -18,6 +18,7 @@ class MicRecorder {
 
     private val running = AtomicBoolean(false)
     private var recordThread: Thread? = null
+    @Volatile
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
@@ -224,6 +225,11 @@ class MicRecorder {
     }
 
     private fun enableAudioEffects(sessionId: Int) {
+        // Release any previous native effect handles first to prevent leaks on AudioRecord recovery.
+        runCatching { aec?.release() }
+        aec = null
+        runCatching { ns?.release() }
+        ns = null
         if (AcousticEchoCanceler.isAvailable()) {
             runCatching {
                 aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }

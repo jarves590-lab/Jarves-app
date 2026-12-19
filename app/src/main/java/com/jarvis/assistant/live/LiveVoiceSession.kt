@@ -412,6 +412,9 @@ class LiveVoiceSession(
     }
 
     private fun handleToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
+        awaitingResponseSinceMs = 0L
+        wakeAckJob?.cancel()
+        lastServerEventMs = SystemClock.elapsedRealtime()
         scope.launch {
             toolRunning.set(true)
             markActivity()

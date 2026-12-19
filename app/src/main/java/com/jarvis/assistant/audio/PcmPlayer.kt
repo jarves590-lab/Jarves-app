@@ -27,6 +27,7 @@ class PcmPlayer(
     private val activelyWriting = AtomicBoolean(false)
     private val lastAudioEndMs = AtomicLong(0L)
 
+    @Volatile
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
 
