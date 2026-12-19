@@ -49,6 +49,7 @@ class GeminiLiveClient(
         resumptionHandle: String? = null,
         modelName: String = JarvisConstants.GEMINI_MODEL,
         includeGoogleSearch: Boolean = true,
+        includeSessionFeatures: Boolean = true,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -62,7 +63,8 @@ class GeminiLiveClient(
                     includeTools,
                     resumptionHandle,
                     modelName,
-                    includeGoogleSearch
+                    includeGoogleSearch,
+                    includeSessionFeatures
                 )
                 ws.send(gson.toJson(setupPayload))
             }
@@ -256,7 +258,8 @@ class GeminiLiveClient(
         includeTools: Boolean,
         resumptionHandle: String? = null,
         modelName: String = JarvisConstants.GEMINI_MODEL,
-        includeGoogleSearch: Boolean = true
+        includeGoogleSearch: Boolean = true,
+        includeSessionFeatures: Boolean = true
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -276,17 +279,19 @@ class GeminiLiveClient(
                 }
                 add("systemInstruction", JsonObject().apply { add("parts", sysParts) })
             }
-            // Enable sliding-window compression so sessions never expire after 15 minutes (supports 3h+ live calls).
-            add("contextWindowCompression", JsonObject().apply {
-                add("slidingWindow", JsonObject())
-            })
-            // Enable session resumption so server-side ~10 min WebSocket rotations keep full conversation context.
-            val resumption = JsonObject().apply {
-                if (!resumptionHandle.isNullOrBlank()) {
-                    addProperty("handle", resumptionHandle)
+            if (includeSessionFeatures) {
+                // Enable sliding-window compression so sessions never expire after 15 minutes (unlimited live calls).
+                add("contextWindowCompression", JsonObject().apply {
+                    add("slidingWindow", JsonObject())
+                })
+                // Enable session resumption so server-side ~10 min WebSocket rotations keep full conversation context.
+                val resumption = JsonObject().apply {
+                    if (!resumptionHandle.isNullOrBlank()) {
+                        addProperty("handle", resumptionHandle)
+                    }
                 }
+                add("sessionResumption", resumption)
             }
-            add("sessionResumption", resumption)
             val vad = JsonObject().apply {
                 addProperty("disabled", false)
                 addProperty("silenceDurationMs", 450)

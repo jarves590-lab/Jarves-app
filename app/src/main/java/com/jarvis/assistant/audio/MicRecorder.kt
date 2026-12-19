@@ -291,7 +291,7 @@ class MicRecorder {
         const val CHUNK_BYTES = 640 // 20 ms @ 16 kHz mono 16-bit
         private const val MUTE_INITIAL_MS = 100L
         private const val HP_ALPHA = 0.958f // ~110 Hz high-pass cutoff @ 16 kHz
-        private const val GATE_HANGOVER_MS = 400L
-        private const val NOISE_ATTENUATION_GAIN = 0.28f
+        private const val GATE_HANGOVER_MS = 360L
+        private const val NOISE_ATTENUATION_GAIN = 0.18f
     }
 }

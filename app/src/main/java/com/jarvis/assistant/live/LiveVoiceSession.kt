@@ -84,6 +84,10 @@ class LiveVoiceSession(
     private var resumptionHandle: String? = null
     @Volatile
     private var googleSearchEnabled = true
+    @Volatile
+    private var sessionFeaturesEnabled = true
+    @Volatile
+    private var preSetupFailures = 0
     private val greetedCaller = AtomicBoolean(false)
     private val greetedOnStart = AtomicBoolean(false)
 
@@ -96,6 +100,8 @@ class LiveVoiceSession(
         greetedCaller.set(false)
         greetedOnStart.set(false)
         googleSearchEnabled = true
+        sessionFeaturesEnabled = true
+        preSetupFailures = 0
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onError("add your api key in settings")
@@ -195,10 +201,12 @@ class LiveVoiceSession(
             resumptionHandle = resumptionHandle,
             modelName = prefs.getModel(),
             includeGoogleSearch = googleSearchEnabled,
+            includeSessionFeatures = sessionFeaturesEnabled,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     setupCompleted = true
                     reconnectCount = 0
+                    preSetupFailures = 0
                     markActivity()
                     // Flush any speech captured while the WebSocket was connecting
                     // so the very first command after tapping the orb is never lost.
@@ -280,7 +288,13 @@ class LiveVoiceSession(
                 override fun onClosed(code: Int, reason: String) {
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
-                    // Auto-reconnect indefinitely across 3h+ live sessions and server rotations.
+                    // If server rejected the setup payload BEFORE setupComplete (e.g. ws 1007/1008),
+                    // progressively step down optional features instead of looping stuck on "listening".
+                    if (!setupCompleted) {
+                        handlePreSetupDrop(code, reason)
+                        return
+                    }
+                    // After setup succeeded, auto-reconnect indefinitely across unlimited live sessions.
                     val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(3_000L)
                     reconnectCount++
                     scope.launch {
@@ -292,19 +306,15 @@ class LiveVoiceSession(
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     if (client !== newClient) return
                     if (!active.get() || userStopped.get()) return
+                    if (!setupCompleted) {
+                        handlePreSetupDrop(-1, errorSummary)
+                        return
+                    }
                     if (isTransient) {
                         val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(3_000L)
                         reconnectCount++
                         scope.launch {
                             delay(backoffMs)
-                            if (active.get() && !userStopped.get()) reconnectQuietly()
-                        }
-                    } else if (googleSearchEnabled && !setupCompleted) {
-                        // Fallback if the selected model rejects googleSearch + functionDeclarations together.
-                        googleSearchEnabled = false
-                        reconnectCount++
-                        scope.launch {
-                            delay(250L)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
                     } else if (resumptionHandle != null && reconnectCount < 2) {
@@ -364,6 +374,35 @@ class LiveVoiceSession(
                     updateState(OrbState.LISTENING)
                 }
             }
+        }
+    }
+
+    private fun handlePreSetupDrop(code: Int, reason: String) {
+        preSetupFailures++
+        when {
+            resumptionHandle != null -> {
+                // First try clearing a potentially stale resumption handle.
+                resumptionHandle = null
+            }
+            googleSearchEnabled -> {
+                // Next try dropping googleSearch (some Live preview models reject googleSearch + tools together).
+                googleSearchEnabled = false
+            }
+            sessionFeaturesEnabled -> {
+                // Next try minimal setup without compression/resumption flags if the model rejects them.
+                sessionFeaturesEnabled = false
+            }
+            preSetupFailures >= 6 -> {
+                val note = if (code > 0) "ws $code ${reason.take(28)}".trim() else reason.take(36)
+                onError(note.ifBlank { "connection rejected" }.lowercase())
+                stopInternal(notify = true)
+                return
+            }
+        }
+        val backoffMs = (300L * preSetupFailures).coerceAtMost(1_500L)
+        scope.launch {
+            delay(backoffMs)
+            if (active.get() && !userStopped.get()) reconnectQuietly()
         }
     }
 
