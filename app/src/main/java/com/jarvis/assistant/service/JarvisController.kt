@@ -81,8 +81,12 @@ class JarvisController private constructor(context: Context) {
     fun syncWakeWordServiceState() {
         val shouldRun = prefs.isWakeWordEnabled() && hasRecordAudioPermission()
         if (shouldRun) {
-            val intent = Intent(appContext, JarvisForegroundService::class.java)
-            ContextCompat.startForegroundService(appContext, intent)
+            runCatching {
+                val intent = Intent(appContext, JarvisForegroundService::class.java)
+                ContextCompat.startForegroundService(appContext, intent)
+            }.onFailure {
+                showTransientError("allow background mic in settings")
+            }
             ensureWakeListeningIfStandby()
         } else {
             stopWakeWordOnly()

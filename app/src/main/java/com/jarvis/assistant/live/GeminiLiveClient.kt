@@ -89,9 +89,10 @@ class GeminiLiveClient(
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 val httpCode = response?.code
+                val throwableMsg = t.message
                 val msg = when {
                     httpCode != null -> "http $httpCode"
-                    !t.message.isNullOrBlank() -> t.message!!.take(32).lowercase()
+                    !throwableMsg.isNullOrBlank() -> throwableMsg.take(32).lowercase()
                     else -> "socket failed"
                 }
                 val isTransient = httpCode == null || httpCode >= 500 || httpCode == 429

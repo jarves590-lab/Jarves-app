@@ -103,8 +103,8 @@ class JarvisNotificationService : NotificationListenerService() {
             } ?: return Result.failure(IllegalStateException("No replyable notification matching '$query' found."))
 
             return runCatching {
-                val action = entry.replyAction!!
-                val ri = entry.remoteInput!!
+                val action = entry.replyAction ?: return@runCatching "Reply action unavailable."
+                val ri = entry.remoteInput ?: return@runCatching "Reply input unavailable."
                 val intent = Intent()
                 val bundle = Bundle().apply {
                     putCharSequence(ri.resultKey, replyText)
