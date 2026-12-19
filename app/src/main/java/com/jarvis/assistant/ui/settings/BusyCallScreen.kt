@@ -79,7 +79,7 @@ fun BusyCallScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Only when ON, Jarvis auto-answers SIM, WhatsApp, and Messenger calls on speakerphone, greets callers naturally like you, and saves call notes.",
+            text = "Only when ON, Jarvis auto-answers incoming SIM calls on speakerphone, greets callers naturally like you, and saves call notes.",
             style = JarvisTypography.bodyLight,
             color = palette.secondary
         )

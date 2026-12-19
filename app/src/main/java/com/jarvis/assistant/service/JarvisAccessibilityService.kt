@@ -63,7 +63,6 @@ class JarvisAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
             lastScreenChangeMs = System.currentTimeMillis()
-            maybeAutoAnswerVoipCall(pkg)
         }
     }
 
