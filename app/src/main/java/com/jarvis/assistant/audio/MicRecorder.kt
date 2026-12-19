@@ -57,6 +57,12 @@ class MicRecorder {
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buffer = ByteArray(CHUNK_BYTES)
+            // Software noise-cancellation state (110 Hz high-pass + adaptive noise gate).
+            var hpPrevX = 0f
+            var hpPrevY = 0f
+            var noiseFloor = 0.008f
+            var gateOpenUntilMs = 0L
+
             while (running.get()) {
                 val read = readFullChunk(record, buffer)
                 if (read <= 0) {
@@ -65,11 +71,32 @@ class MicRecorder {
                     }
                     continue
                 }
-                val level = computeRmsLevel(buffer, read)
-                onLevel(level)
 
-                // Mute sending for the first 180 ms so the connect chime does not echo.
-                if (SystemClock.elapsedRealtime() - startedAtMs >= MUTE_INITIAL_MS) {
+                // 1) High-pass filter strips low-frequency fan, AC, wind, and traffic rumble.
+                val rawRms = applyHighPassFilter(buffer, read, hpPrevX, hpPrevY) { nx, ny ->
+                    hpPrevX = nx
+                    hpPrevY = ny
+                }
+
+                val now = SystemClock.elapsedRealtime()
+                val speechThresh = maxOf(0.014f, noiseFloor * 2.4f)
+                if (rawRms >= speechThresh) {
+                    gateOpenUntilMs = now + GATE_HANGOVER_MS
+                } else {
+                    // Track steady background noise floor smoothly when nobody is speaking.
+                    noiseFloor = (noiseFloor * 0.96f + rawRms * 0.04f).coerceIn(0.003f, 0.06f)
+                }
+
+                // 2) Smooth noise gate attenuates pure background noise between spoken phrases.
+                if (now > gateOpenUntilMs) {
+                    attenuatePcm(buffer, read, NOISE_ATTENUATION_GAIN)
+                }
+
+                val level = (rawRms * 3.8f).coerceIn(0f, 1f)
+                onLevel(if (now <= gateOpenUntilMs) level else level * NOISE_ATTENUATION_GAIN)
+
+                // Mute sending for the first 100 ms so the connect chime does not echo.
+                if (now - startedAtMs >= MUTE_INITIAL_MS) {
                     val payload = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
                     onChunk(payload)
                 }
@@ -147,26 +174,56 @@ class MicRecorder {
         return offset
     }
 
-    private fun computeRmsLevel(pcm: ByteArray, length: Int): Float {
+    private fun applyHighPassFilter(
+        pcm: ByteArray,
+        length: Int,
+        prevXIn: Float,
+        prevYIn: Float,
+        onState: (Float, Float) -> Unit
+    ): Float {
         val samples = length / 2
         if (samples <= 0) return 0f
+        var prevX = prevXIn
+        var prevY = prevYIn
         var sumSq = 0.0
         var i = 0
         while (i + 1 < length) {
             val lo = pcm[i].toInt() and 0xFF
             val hi = pcm[i + 1].toInt()
-            val sample = (hi shl 8) or lo
-            val norm = sample / 32768.0
-            sumSq += norm * norm
+            val sample = ((hi shl 8) or lo).toShort()
+            val x = sample / 32768f
+            val y = HP_ALPHA * (prevY + x - prevX)
+            prevX = x
+            prevY = y
+            sumSq += y * y
+            val out = (y * 32767f).toInt().coerceIn(-32768, 32767)
+            pcm[i] = (out and 0xFF).toByte()
+            pcm[i + 1] = ((out shr 8) and 0xFF).toByte()
             i += 2
         }
-        val rms = sqrt(sumSq / samples).toFloat()
-        return (rms * 3.8f).coerceIn(0f, 1f)
+        onState(prevX, prevY)
+        return sqrt(sumSq / samples).toFloat()
+    }
+
+    private fun attenuatePcm(pcm: ByteArray, length: Int, gain: Float) {
+        var i = 0
+        while (i + 1 < length) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort()
+            val scaled = (sample * gain).toInt().coerceIn(-32768, 32767)
+            pcm[i] = (scaled and 0xFF).toByte()
+            pcm[i + 1] = ((scaled shr 8) and 0xFF).toByte()
+            i += 2
+        }
     }
 
     companion object {
         const val SAMPLE_RATE = 16_000
         const val CHUNK_BYTES = 640 // 20 ms @ 16 kHz mono 16-bit
         private const val MUTE_INITIAL_MS = 100L
+        private const val HP_ALPHA = 0.958f // ~110 Hz high-pass cutoff @ 16 kHz
+        private const val GATE_HANGOVER_MS = 280L
+        private const val NOISE_ATTENUATION_GAIN = 0.12f
     }
 }

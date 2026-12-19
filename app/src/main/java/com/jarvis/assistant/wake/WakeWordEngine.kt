@@ -5,6 +5,8 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
@@ -29,6 +31,8 @@ class WakeWordEngine(
     private var recordThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var recognizer: Recognizer? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
 
     fun start(onWakeDetected: () -> Unit, onError: (String) -> Unit): Boolean {
         synchronized(lock) {
@@ -72,6 +76,7 @@ class WakeWordEngine(
 
             recognizer = rec
             audioRecord = record
+            enableNoiseCancellation(record.audioSessionId)
             running.set(true)
 
             val thread = Thread({
@@ -124,6 +129,10 @@ class WakeWordEngine(
         }
 
         synchronized(lock) {
+            runCatching { echoCanceler?.release() }
+            echoCanceler = null
+            runCatching { noiseSuppressor?.release() }
+            noiseSuppressor = null
             runCatching { audioRecord?.release() }
             audioRecord = null
             runCatching { recognizer?.close() }
@@ -161,6 +170,19 @@ class WakeWordEngine(
             return null
         }
         return candidate
+    }
+
+    private fun enableNoiseCancellation(sessionId: Int) {
+        if (AcousticEchoCanceler.isAvailable()) {
+            runCatching {
+                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            runCatching {
+                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }
+        }
     }
 
     private fun extractText(jsonResult: String?): String {
