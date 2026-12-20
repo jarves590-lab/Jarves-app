@@ -53,7 +53,9 @@ class AudioSessionRouter(context: Context) {
 
         val activeConfigs = runCatching { audioManager.activeRecordingConfigurations }.getOrNull()
         if (activeConfigs != null && activeConfigs.any { cfg ->
-                cfg.clientAudioSessionId != ownRecordSessionId &&
+                val sid = cfg.clientAudioSessionId
+                sid != ownRecordSessionId &&
+                    !MicRecorder.isOwnSessionId(sid) &&
                     cfg.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
             }
         ) {

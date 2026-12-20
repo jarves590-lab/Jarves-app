@@ -313,7 +313,7 @@ class LiveVoiceSession(
                 }
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {
-                    if (!active.get()) return
+                    if (!active.get() || pcmBytes.size < 2) return
                     lastServerEventMs = SystemClock.elapsedRealtime()
                     if (awaitingResponseSinceMs != 0L) {
                         logEvent("LLM_RESPONSE: audio started")
@@ -321,7 +321,8 @@ class LiveVoiceSession(
                     }
                     wakeAckJob?.cancel()
                     markActivity()
-                    pcmPlayer.enqueue(pcmBytes)
+                    val aligned = if ((pcmBytes.size and 1) == 0) pcmBytes else pcmBytes.copyOf(pcmBytes.size - 1)
+                    pcmPlayer.enqueue(aligned)
                 }
 
                 override fun onInterrupted() {
@@ -373,6 +374,9 @@ class LiveVoiceSession(
                     val cleaned = text.trim()
                     if (cleaned.isEmpty()) return
                     lastServerEventMs = SystemClock.elapsedRealtime()
+                    if (awaitingResponseSinceMs != 0L) {
+                        awaitingResponseSinceMs = lastServerEventMs
+                    }
                     markActivity()
                     logEvent("STT_FINAL: $cleaned")
                     Log.i("JarvisQA", "[${System.currentTimeMillis()}] INTENT_RAW: $cleaned")
@@ -436,23 +440,26 @@ class LiveVoiceSession(
                         return
                     }
                     if (isTransient) {
-                        val backoffMs = (400L * (reconnectCount + 1)).coerceAtMost(3_000L)
+                        val backoffMs = (500L * (reconnectCount + 1)).coerceAtMost(4_000L)
                         reconnectCount++
                         scope.launch {
                             delay(backoffMs)
                             if (active.get() && !userStopped.get()) reconnectQuietly()
                         }
-                    } else if (resumptionHandle != null && reconnectCount < 2) {
-                        // Retry once with a fresh handle in case the old resumption handle expired.
-                        resumptionHandle = null
-                        reconnectCount++
-                        scope.launch {
-                            delay(500L)
-                            if (active.get() && !userStopped.get()) reconnectQuietly()
-                        }
-                    } else {
+                    } else if (isFatalAuthError(errorSummary)) {
                         onError(errorSummary)
                         stopInternal(notify = true)
+                    } else {
+                        // Never drop out of an active live session for a transient non-auth failure.
+                        if (resumptionHandle != null && reconnectCount >= 1) {
+                            resumptionHandle = null
+                        }
+                        val backoffMs = (600L * (reconnectCount + 1)).coerceAtMost(4_000L)
+                        reconnectCount++
+                        scope.launch {
+                            delay(backoffMs)
+                            if (active.get() && !userStopped.get()) reconnectQuietly()
+                        }
                     }
                 }
             }
@@ -505,9 +512,19 @@ class LiveVoiceSession(
         }
     }
 
+    private fun isFatalAuthError(summary: String): Boolean {
+        val s = summary.lowercase()
+        return s.contains("http 401") || s.contains("http 403") || s.contains("api key")
+    }
+
     private fun handlePreSetupDrop(code: Int, reason: String) {
         preSetupFailures++
         when {
+            isFatalAuthError(reason) && preSetupFailures >= 2 -> {
+                onError(reason.take(36).ifBlank { "invalid api key" }.lowercase())
+                stopInternal(notify = true)
+                return
+            }
             resumptionHandle != null -> {
                 // First try clearing a potentially stale resumption handle.
                 resumptionHandle = null
@@ -520,14 +537,14 @@ class LiveVoiceSession(
                 // Next try minimal setup without compression/resumption flags if the model rejects them.
                 sessionFeaturesEnabled = false
             }
-            preSetupFailures >= 6 -> {
+            preSetupFailures >= 10 -> {
                 val note = if (code > 0) "ws $code ${reason.take(28)}".trim() else reason.take(36)
                 onError(note.ifBlank { "connection rejected" }.lowercase())
                 stopInternal(notify = true)
                 return
             }
         }
-        val backoffMs = (300L * preSetupFailures).coerceAtMost(1_500L)
+        val backoffMs = (350L * preSetupFailures).coerceAtMost(2_500L)
         scope.launch {
             delay(backoffMs)
             if (active.get() && !userStopped.get()) reconnectQuietly()
@@ -551,21 +568,26 @@ class LiveVoiceSession(
     private fun startHealthWatchdog() {
         healthWatchJob?.cancel()
         healthWatchJob = scope.launch {
+            var externalCallConfirmTicks = 0
             while (isActive && active.get() && !userStopped.get()) {
                 delay(1_000L)
                 val now = SystemClock.elapsedRealtime()
 
                 // 1) If a normal live voice session was open and the user enters a SIM or
-                // WhatsApp/Messenger VoIP call, mute immediately and switch to silent standby
-                // so Jarvis NEVER talks over the user's phone conversation!
-                if (!isBusyCallMode &&
-                    !inSilentUserCallMode &&
-                    audioRouter.isExternalCallActive(micRecorder.currentAudioSessionId())
-                ) {
-                    pcmPlayer.setMuted(true)
-                    logEvent("CALL_QUIET: phone/VoIP call started -> muting Jarvis into silent standby")
-                    onAutoQuietForCall()
-                    break
+                // WhatsApp/Messenger VoIP call, confirm for 2 consecutive checks before muting
+                // so a brief audio HAL switch NEVER falsely drops the user out of a live session!
+                if (!isBusyCallMode && !inSilentUserCallMode) {
+                    if (audioRouter.isExternalCallActive(micRecorder.currentAudioSessionId())) {
+                        externalCallConfirmTicks++
+                        if (externalCallConfirmTicks >= 2) {
+                            pcmPlayer.setMuted(true)
+                            logEvent("CALL_QUIET: confirmed phone/VoIP call -> muting Jarvis into silent standby")
+                            onAutoQuietForCall()
+                            break
+                        }
+                    } else {
+                        externalCallConfirmTicks = 0
+                    }
                 }
 
                 // 2) In silent in-call command mode, if no tool ran and 8s passed since last activity,
@@ -697,7 +719,7 @@ class LiveVoiceSession(
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
         private const val VAD_END_SILENCE_MS = 900L
         private const val EXTENDED_SILENCE_LOG_MS = 12_000L
-        private const val TURN_RESPONSE_TIMEOUT_MS = 8_000L
+        private const val TURN_RESPONSE_TIMEOUT_MS = 15_000L
         private const val MAX_SEND_FAILURES = 3
     }
 }

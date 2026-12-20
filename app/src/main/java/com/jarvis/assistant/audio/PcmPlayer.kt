@@ -66,8 +66,8 @@ class PcmPlayer(
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .build()
 
-        // Large smooth streaming buffer (~600 ms) avoids underruns/choppiness over mobile/Wi-Fi jitter.
-        val smoothBufferSize = maxOf(minBuf * 4, SAMPLE_RATE * 2 * 600 / 1000)
+        // Large smooth streaming buffer (~1000 ms) avoids underruns/choppiness over mobile/Wi-Fi jitter.
+        val smoothBufferSize = maxOf(minBuf * 4, SAMPLE_RATE * 2)
 
         val primaryTrack = runCatching {
             AudioTrack.Builder()
@@ -118,8 +118,8 @@ class PcmPlayer(
                             for (buffered in preBuffer) {
                                 if (!running.get()) break
                                 if (buffered.generation != generation.get()) continue
-                                onLevel(computeRmsLevel(buffered.pcm))
                                 writeChunk(audioTrack, buffered)
+                                onLevel(computeRmsLevel(buffered.pcm))
                                 lastChunkWrittenMs = System.currentTimeMillis()
                             }
                             preBuffer.clear()
@@ -127,7 +127,7 @@ class PcmPlayer(
                         }
                         continue
                     }
-                    // Wait for both real packet silence (350 ms) AND physical AudioTrack buffer drain
+                    // Wait for both real packet silence (550 ms) AND physical AudioTrack buffer drain
                     // so brief network gaps NEVER stall mid-sentence and TTS_END never fires early while sound still plays.
                     val nowMs = System.currentTimeMillis()
                     if (activelyWriting.get() &&
@@ -146,7 +146,7 @@ class PcmPlayer(
                     continue
                 }
                 if (!activelyWriting.get()) {
-                    // Brief jitter pre-buffer (~100 ms) ONLY at the start of a new reply.
+                    // Jitter pre-buffer (~220 ms) ONLY at the start of a new reply to stop opening-syllable chop.
                     if (preBuffer.isEmpty()) {
                         preBufferStartMs = System.currentTimeMillis()
                     }
@@ -161,16 +161,16 @@ class PcmPlayer(
                     for (buffered in preBuffer) {
                         if (!running.get()) break
                         if (buffered.generation != generation.get()) continue
-                        onLevel(computeRmsLevel(buffered.pcm))
                         writeChunk(audioTrack, buffered)
+                        onLevel(computeRmsLevel(buffered.pcm))
                         lastChunkWrittenMs = System.currentTimeMillis()
                     }
                     preBuffer.clear()
                     preBufferBytes = 0
                     continue
                 }
-                onLevel(computeRmsLevel(chunk.pcm))
                 writeChunk(audioTrack, chunk)
+                onLevel(computeRmsLevel(chunk.pcm))
                 lastChunkWrittenMs = System.currentTimeMillis()
             }
             onLevel(0f)
@@ -255,11 +255,19 @@ class PcmPlayer(
             estimatedPlayEndMs.set(base + chunkDurationMs)
         }
         var offset = 0
+        var zeroRetries = 0
         val data = chunk.pcm
         while (offset < data.size && running.get() && chunk.generation == generation.get()) {
             val written = audioTrack.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
-            if (written <= 0) break
-            offset += written
+            if (written > 0) {
+                offset += written
+                zeroRetries = 0
+            } else if (written == 0 && zeroRetries < 4) {
+                zeroRetries++
+                runCatching { Thread.sleep(8L) }
+            } else {
+                break
+            }
         }
     }
 
@@ -282,8 +290,8 @@ class PcmPlayer(
 
     companion object {
         const val SAMPLE_RATE = 24_000
-        private const val PREBUFFER_TARGET_BYTES = SAMPLE_RATE * 2 / 10 // ~100 ms @ 24 kHz mono 16-bit
-        private const val PREBUFFER_MAX_WAIT_MS = 140L
-        private const val END_OF_SPEECH_GAP_MS = 350L
+        private const val PREBUFFER_TARGET_BYTES = SAMPLE_RATE * 2 * 220 / 1000 // ~220 ms @ 24 kHz mono 16-bit
+        private const val PREBUFFER_MAX_WAIT_MS = 300L
+        private const val END_OF_SPEECH_GAP_MS = 550L
     }
 }

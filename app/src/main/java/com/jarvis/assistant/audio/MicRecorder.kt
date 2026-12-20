@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import com.jarvis.assistant.service.JarvisAccessibilityService
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
@@ -84,6 +85,7 @@ class MicRecorder(context: Context) {
         }
 
         audioRecord = startedRecord
+        registerOwnSessionId(startedRecord.audioSessionId)
         enableAudioEffects(startedRecord.audioSessionId, skipHardwareAec = sharedCallMode)
         running.set(true)
 
@@ -123,6 +125,7 @@ class MicRecorder(context: Context) {
                                 runCatching { activeRecord.release() }
                                 activeRecord = revived
                                 audioRecord = revived
+                                registerOwnSessionId(revived.audioSessionId)
                                 val inCallNow = preferPlainMic || isExternalVoipActive(revived.audioSessionId)
                                 enableAudioEffects(revived.audioSessionId, skipHardwareAec = inCallNow)
                                 hpPrevX = 0f
@@ -150,9 +153,9 @@ class MicRecorder(context: Context) {
                     if (consecutiveZeroChunks == 15) {
                         android.util.Log.i("JarvisVoice", "MUTE: digital zero / framework-silenced audio detected")
                     }
-                    val shouldReopen = (frameworkSilenced || consecutiveZeroChunks >= 30) &&
+                    val shouldReopen = (frameworkSilenced || consecutiveZeroChunks >= ZERO_SILENCE_REOPEN_CHUNKS) &&
                         silenceReopenAttempts < 12 &&
-                        nowCheck - lastSilenceReopenMs >= 1_800L
+                        nowCheck - lastSilenceReopenMs >= 2_500L
                     if (shouldReopen) {
                         silenceReopenAttempts++
                         lastSilenceReopenMs = nowCheck
@@ -165,6 +168,7 @@ class MicRecorder(context: Context) {
                             runCatching { activeRecord.release() }
                             activeRecord = fallback
                             audioRecord = fallback
+                            registerOwnSessionId(fallback.audioSessionId)
                             val inCallNow = preferPlainMic || isExternalVoipActive(fallback.audioSessionId)
                             enableAudioEffects(fallback.audioSessionId, skipHardwareAec = inCallNow)
                             hpPrevX = 0f
@@ -295,7 +299,9 @@ class MicRecorder(context: Context) {
     private fun isExternalVoipActive(ownSessionId: Int): Boolean {
         val active = runCatching { audioManager.activeRecordingConfigurations }.getOrNull() ?: return false
         return active.any { cfg ->
-            cfg.clientAudioSessionId != ownSessionId &&
+            val sid = cfg.clientAudioSessionId
+            sid != ownSessionId &&
+                !isOwnSessionId(sid) &&
                 cfg.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
         }
     }
@@ -395,8 +401,22 @@ class MicRecorder(context: Context) {
         const val SAMPLE_RATE = 16_000
         const val CHUNK_BYTES = 640 // 20 ms @ 16 kHz mono 16-bit
         private const val MUTE_INITIAL_MS = 260L
+        private const val ZERO_SILENCE_REOPEN_CHUNKS = 150 // ~3.0 s of pure digital zeros
         private const val HP_ALPHA = 0.958f // ~110 Hz high-pass cutoff @ 16 kHz
         private const val GATE_HANGOVER_MS = 360L
         private const val NOISE_ATTENUATION_GAIN = 0.18f
+
+        private val ownSessionIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+        fun registerOwnSessionId(sessionId: Int) {
+            if (sessionId > 0) {
+                if (ownSessionIds.size > 32) {
+                    ownSessionIds.clear()
+                }
+                ownSessionIds.add(sessionId)
+            }
+        }
+
+        fun isOwnSessionId(sessionId: Int): Boolean = sessionId > 0 && ownSessionIds.contains(sessionId)
     }
 }
