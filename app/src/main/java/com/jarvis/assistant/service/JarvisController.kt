@@ -332,6 +332,14 @@ class JarvisController private constructor(context: Context) {
             onPhoneTaskRunning = { running ->
                 _phoneTaskRunning.value = running
                 updateFloatingStatusOrb(_orbState.value, running)
+                val monitor = JarvisAccessibilityService.instance?.liveScreenMonitor
+                if (running && prefs.isLiveMonitoringEnabled()) {
+                    monitor?.startVisualFeed { frameB64 ->
+                        activeSession?.sendVisionFrame(frameB64)
+                    }
+                } else {
+                    monitor?.stopVisualFeed()
+                }
                 if (prefs.isWakeWordEnabled()) {
                     JarvisForegroundService.updateNotificationState(appContext, taskRunning = running)
                 }

@@ -567,6 +567,12 @@ class ToolDispatcher(
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
             return fail("unsupported_android", "Screenshot vision requires Android 11 or newer. Use inspect_screen instead.")
         }
+        // Privacy & security boundary: NEVER capture screenshots of banking/payment/credential apps or password screens.
+        if (BlockedApps.isBlockedAppOrPackage(svc.currentPackageName, "") ||
+            svc.liveScreenMonitor?.isCurrentScreenPrivacyRestricted() == true
+        ) {
+            return fail("blocked_privacy", "Screenshot capture is blocked on banking, password, or restricted screens.")
+        }
         val latch = java.util.concurrent.CountDownLatch(1)
         var captured: String? = null
         svc.captureScreenshotBase64 { b64 ->
@@ -574,7 +580,12 @@ class ToolDispatcher(
             latch.countDown()
         }
         latch.await(4, TimeUnit.SECONDS)
-        val img = captured ?: return fail("screenshot_failed", "Could not capture screen image (app may block screenshots). Use inspect_screen instead.")
+        if (BlockedApps.isBlockedAppOrPackage(svc.currentPackageName, "") ||
+            svc.liveScreenMonitor?.isCurrentScreenPrivacyRestricted() == true
+        ) {
+            return fail("blocked_privacy", "Screenshot blocked because screen switched to a restricted window.")
+        }
+        val img = captured ?: return fail("screenshot_failed", "Could not capture screen image (FLAG_SECURE or restricted app). Use inspect_screen instead.")
         onScreenshotCaptured(img)
         return JsonObject().apply {
             addProperty("ok", true)

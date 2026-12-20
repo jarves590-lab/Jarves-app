@@ -12,6 +12,8 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.jarvis.assistant.agent.LiveScreenMonitor
+import com.jarvis.assistant.data.JarvisPreferences
 import java.io.ByteArrayOutputStream
 
 /**
@@ -24,6 +26,8 @@ class JarvisAccessibilityService : AccessibilityService() {
     var actionOverlay: ActionOverlay? = null
         private set
     var statusOrbOverlay: StatusOrbOverlay? = null
+        private set
+    var liveScreenMonitor: LiveScreenMonitor? = null
         private set
 
     @Volatile
@@ -44,6 +48,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         serviceHandler = Handler(thread.looper)
         actionOverlay = ActionOverlay(this)
         statusOrbOverlay = StatusOrbOverlay(this)
+        liveScreenMonitor = LiveScreenMonitor(this, JarvisPreferences(applicationContext))
         instance = this
         // Capture current foreground app immediately when monitoring starts.
         serviceHandler?.post {
@@ -63,9 +68,13 @@ class JarvisAccessibilityService : AccessibilityService() {
             currentPackageName = pkg
         }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         ) {
             lastScreenChangeMs = System.currentTimeMillis()
+            liveScreenMonitor?.onAccessibilityEvent(event, serviceHandler)
         }
     }
 
@@ -286,6 +295,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         actionOverlay = null
         statusOrbOverlay?.clear()
         statusOrbOverlay = null
+        liveScreenMonitor?.shutdown()
+        liveScreenMonitor = null
         if (instance === this) {
             instance = null
         }

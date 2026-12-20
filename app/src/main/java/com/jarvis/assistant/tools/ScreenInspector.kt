@@ -251,8 +251,16 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun settleAndRespond(service: JarvisAccessibilityService, prevSig: String): JsonObject {
-        Thread.sleep(280L)
-        val deadline = System.currentTimeMillis() + 1400L
+        val monitor = service.liveScreenMonitor
+        if (monitor != null) {
+            // Event-driven POST settle (< 500 ms change detection) + post-action visual frame.
+            val prevTreeHash = monitor.latestState().treeHash
+            monitor.awaitScreenSettle(prevTreeHash, maxWaitMs = 950L, quietWindowMs = 160L)
+            monitor.triggerPostActionFrame()
+        } else {
+            Thread.sleep(240L)
+        }
+        val deadline = System.currentTimeMillis() + 900L
         var stableSince = System.currentTimeMillis()
         var lastSeenSig = ""
         var latestSnap: ScreenSnapshot? = null
@@ -266,12 +274,12 @@ class ScreenInspector(private val context: Context) {
                     lastSeenSig = snap.signature
                     stableSince = System.currentTimeMillis()
                     stillChanging = true
-                } else if (System.currentTimeMillis() - stableSince >= 250L) {
+                } else if (System.currentTimeMillis() - stableSince >= 180L) {
                     stillChanging = false
                     break
                 }
             }
-            Thread.sleep(100L)
+            Thread.sleep(80L)
         }
 
         val finalSnap = latestSnap ?: return errorJson("no_screen", "Active window lost.")
@@ -458,9 +466,6 @@ class ScreenInspector(private val context: Context) {
         target: InspectedElement,
         longPress: Boolean
     ): Boolean {
-        // Show glowing visual highlight so user can see exactly what Jarvis is tapping.
-        service.actionOverlay?.showTap(target.bounds, target.label, longPress)
-
         val root = service.rootInActiveWindow ?: return false
         val node = findBestNodeForTap(root, target, longPress)
         val actionId = if (longPress) {
@@ -469,25 +474,38 @@ class ScreenInspector(private val context: Context) {
             AccessibilityNodeInfo.ACTION_CLICK
         }
 
-        if (node != null) {
-            var current: AccessibilityNodeInfo? = node
-            var depth = 0
-            while (current != null && depth < 2) {
-                val canPerform = if (longPress) current.isLongClickable else current.isClickable
-                if (canPerform && current.performAction(actionId)) {
-                    return true
-                }
-                current = current.parent
-                depth++
-            }
-            if (node.performAction(actionId)) {
-                return true
-            }
+        // PRE check: confirm target node is still live, visible, and enabled on screen.
+        // NEVER blindly dispatch raw (x, y) coordinates if the node disappeared (prevents wrong clicks on popups/shifted UI)!
+        if (node == null || !node.isVisibleToUser || !node.isEnabled) {
+            return false
         }
 
-        // Fallback: dispatch tap gesture at element center and wait for completion.
-        val cx = target.bounds.centerX().toFloat()
-        val cy = target.bounds.centerY().toFloat()
+        val liveRect = Rect()
+        node.getBoundsInScreen(liveRect)
+        if (liveRect.width() <= 0 || liveRect.height() <= 0) {
+            return false
+        }
+
+        // Show glowing visual highlight at the verified live bounds.
+        service.actionOverlay?.showTap(liveRect, target.label, longPress)
+
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 2) {
+            val canPerform = if (longPress) current.isLongClickable else current.isClickable
+            if (canPerform && current.performAction(actionId)) {
+                return true
+            }
+            current = current.parent
+            depth++
+        }
+        if (node.performAction(actionId)) {
+            return true
+        }
+
+        // Fallback gesture ONLY when the verified live node is still at liveRect (e.g. custom Compose/Canvas button).
+        val cx = liveRect.centerX().toFloat()
+        val cy = liveRect.centerY().toFloat()
         if (cx <= 0f || cy <= 0f) return false
         return dispatchTapGesture(service, cx, cy, if (longPress) 550L else 60L)
     }
@@ -609,16 +627,11 @@ class ScreenInspector(private val context: Context) {
         val root = service.rootInActiveWindow ?: return null
         findBestEditableNode(root, target)?.let { return it }
 
-        // 3. Fallback: if there is a single editable node near the target vertically, use it.
+        // 3. Safe fallback: ONLY if there is a single editable field on screen; NEVER pick an arbitrary
+        // nearest EditText among multiple inputs (prevents typing chat messages into a top search bar!).
         val allEditable = ArrayList<AccessibilityNodeInfo>()
         collectEditableNodes(root, allEditable)
-        if (allEditable.size == 1) return allEditable[0]
-        return allEditable.minByOrNull { node ->
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            kotlin.math.abs(r.centerY() - target.bounds.centerY()) +
-                kotlin.math.abs(r.centerX() - target.bounds.centerX())
-        }
+        return if (allEditable.size == 1) allEditable[0] else null
     }
 
     private fun findFocusedInputNode(service: JarvisAccessibilityService): AccessibilityNodeInfo? {
@@ -1027,15 +1040,21 @@ class ScreenInspector(private val context: Context) {
             return null
         }
 
-        // Smart re-bind path: find the matching label in the live snapshot (preferring closest bounds).
+        // Smart re-bind path: prefer exact viewId + label match first, then label + role + closest bounds.
         val candidates = current.elements.filter { el ->
-            labelsMatch(el.label, requestedLabel) &&
+            (labelsMatch(el.label, requestedLabel) ||
+                com.jarvis.assistant.memory.TransliterationNormalizer.nameSimilarity(el.label, requestedLabel) >= 0.90f) &&
                 (!requireEditable || el.isEditable || el.supportsSetText || el.role == "input")
         }
         if (candidates.isNotEmpty()) {
+            if (prevTarget != null && prevTarget.viewId.isNotEmpty()) {
+                candidates.firstOrNull { it.viewId == prevTarget.viewId }?.let { return it }
+            }
             return if (prevTarget != null) {
                 candidates.minByOrNull { el ->
-                    kotlin.math.abs(el.bounds.centerY() - prevTarget.bounds.centerY()) +
+                    val rolePenalty = if (el.role == prevTarget.role) 0 else 400
+                    rolePenalty +
+                        kotlin.math.abs(el.bounds.centerY() - prevTarget.bounds.centerY()) +
                         kotlin.math.abs(el.bounds.centerX() - prevTarget.bounds.centerX())
                 }
             } else {
