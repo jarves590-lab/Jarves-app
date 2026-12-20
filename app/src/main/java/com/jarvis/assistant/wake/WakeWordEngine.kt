@@ -106,7 +106,8 @@ class WakeWordEngine(
                             if (consecutiveErrors >= 10 && now - lastReopenMs >= 2_500L) {
                                 consecutiveErrors = 0
                                 lastReopenMs = now
-                                reopenWakeRecord(activeRecord, bufferSize)?.let { revived ->
+                                val revived = reopenWakeRecord(activeRecord, bufferSize)
+                                if (revived != null) {
                                     activeRecord = revived
                                 }
                             }
@@ -126,7 +127,8 @@ class WakeWordEngine(
                         if (consecutiveZeros >= 15 && now - lastReopenMs >= 2_500L) {
                             consecutiveZeros = 0
                             lastReopenMs = now
-                            reopenWakeRecord(activeRecord, bufferSize)?.let { revived ->
+                            val revived = reopenWakeRecord(activeRecord, bufferSize)
+                            if (revived != null) {
                                 activeRecord = revived
                                 continue
                             }
