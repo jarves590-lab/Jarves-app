@@ -216,7 +216,9 @@ class JarvisPreferences(context: Context) {
 
     @Synchronized
     fun addTrainingNote(rawNote: String): Boolean {
-        val note = rawNote.trim().take(300)
+        val check = com.jarvis.assistant.memory.SecretRedactor.inspectForMemoryWrite(rawNote)
+        if (!check.allowed) return false
+        val note = check.cleanedText.take(300)
         if (note.isEmpty()) return false
         val current = getTrainingNotes().toMutableList()
         // Deduplicate case-insensitively and move newest to end.
