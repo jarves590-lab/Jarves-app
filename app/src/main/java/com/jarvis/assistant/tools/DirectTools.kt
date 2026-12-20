@@ -49,38 +49,85 @@ class DirectTools(private val context: Context) {
     private val calledContacts = HashSet<String>()
 
     fun openApp(appName: String): JsonObject {
-        val query = appName.trim()
-        if (query.isEmpty()) return fail("invalid_arg", "app_name is required.")
-        if (BlockedApps.isBlockedAppOrPackage(null, query)) {
+        val rawQuery = appName.trim()
+        if (rawQuery.isEmpty()) return fail("invalid_arg", "app_name is required.")
+        if (BlockedApps.isBlockedAppOrPackage(null, rawQuery)) {
             return fail("blocked_app", "Opening banking, payment, wallet, or password apps is blocked.")
         }
 
+        val normalizedQuery = normalizeAppAlias(rawQuery)
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val candidates = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            .map { ri -> ri to ri.loadLabel(pm)?.toString()?.trim().orEmpty() }
+            .filter { (_, lbl) -> lbl.isNotEmpty() }
 
-        val matched = candidates.firstOrNull { ri ->
-            val label = ri.loadLabel(pm)?.toString().orEmpty()
-            label.equals(query, ignoreCase = true)
-        } ?: candidates.firstOrNull { ri ->
-            val label = ri.loadLabel(pm)?.toString().orEmpty()
-            label.contains(query, ignoreCase = true)
-        } ?: return fail("app_not_found", "No launcher app matching '$query'.")
+        val matchedPair = candidates.firstOrNull { (_, label) ->
+            label.equals(rawQuery, ignoreCase = true) || label.equals(normalizedQuery, ignoreCase = true)
+        } ?: candidates
+            .filter { (_, label) ->
+                label.startsWith("$normalizedQuery ", ignoreCase = true) ||
+                    label.startsWith("$rawQuery ", ignoreCase = true)
+            }
+            .minByOrNull { (_, label) -> label.length }
+            ?: candidates
+                .filter { (_, label) ->
+                    label.contains(normalizedQuery, ignoreCase = true) ||
+                        label.contains(rawQuery, ignoreCase = true)
+                }
+                .minByOrNull { (_, label) -> label.length }
+            ?: candidates
+                .filter { (_, label) ->
+                    label.length >= 4 &&
+                        Regex("""\b${Regex.escape(label.lowercase())}\b""").containsMatchIn(rawQuery.lowercase())
+                }
+                .maxByOrNull { (_, label) -> label.length }
 
-        val pkg = matched.activityInfo.packageName
-        if (BlockedApps.isBlockedAppOrPackage(pkg, matched.loadLabel(pm)?.toString())) {
+        val pkg: String
+        val displayLabel: String
+        if (matchedPair != null) {
+            pkg = matchedPair.first.activityInfo.packageName
+            displayLabel = matchedPair.second
+        } else {
+            val fallbackPkg = KNOWN_APP_PACKAGES[normalizedQuery]
+                ?.firstOrNull { candidatePkg -> pm.getLaunchIntentForPackage(candidatePkg) != null }
+                ?: return fail("app_not_found", "No launcher app matching '$rawQuery'.")
+            pkg = fallbackPkg
+            displayLabel = rawQuery
+        }
+
+        if (BlockedApps.isBlockedAppOrPackage(pkg, displayLabel)) {
             return fail("blocked_app", "Sensitive financial or credential app is blocked.")
         }
 
         val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } ?: return fail("launch_failed", "App '$query' has no launch intent.")
+        } ?: return fail("launch_failed", "App '$rawQuery' has no launch intent.")
 
         return runCatching {
             context.startActivity(launch)
-            ok("Opened ${matched.loadLabel(pm)}", mapOf("package" to pkg))
+            ok("Opened $displayLabel", mapOf("package" to pkg))
         }.getOrElse {
             fail("launch_failed", it.message ?: "Failed to launch app.")
+        }
+    }
+
+    private fun normalizeAppAlias(raw: String): String {
+        val cleaned = raw.trim().lowercase()
+            .removeSuffix(" app")
+            .trim()
+        return when (cleaned) {
+            "google gemini" -> "gemini"
+            "google chrome", "browser" -> "chrome"
+            "google maps", "map" -> "maps"
+            "google photos", "gallery" -> "photos"
+            "google play", "google play store", "playstore" -> "play store"
+            "file manager", "my files", "downloads" -> "files"
+            "fb" -> "facebook"
+            "ig", "insta" -> "instagram"
+            "yt" -> "youtube"
+            "wa" -> "whatsapp"
+            else -> cleaned
         }
     }
 
@@ -750,24 +797,45 @@ class DirectTools(private val context: Context) {
     }
 
     private fun resolveContactPhone(query: String): String? {
-        val cursor = context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-            arrayOf("%$query%"),
-            null
-        ) ?: return null
+        return runCatching {
+            val cursor = context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$query%"),
+                null
+            ) ?: return null
 
-        cursor.use { c ->
-            while (c.moveToNext()) {
-                val number = c.getString(1)?.trim()
-                if (!number.isNullOrBlank()) return number
+            cursor.use { c ->
+                while (c.moveToNext()) {
+                    val number = c.getString(1)?.trim()
+                    if (!number.isNullOrBlank()) return number
+                }
             }
-        }
-        return null
+            null
+        }.getOrNull()
+    }
+
+    companion object {
+        private val KNOWN_APP_PACKAGES: Map<String, List<String>> = mapOf(
+            "gemini" to listOf("com.google.android.apps.bard"),
+            "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
+            "messenger" to listOf("com.facebook.orca", "com.facebook.mlite"),
+            "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
+            "instagram" to listOf("com.instagram.android"),
+            "telegram" to listOf("org.telegram.messenger"),
+            "youtube" to listOf("com.google.android.youtube"),
+            "chrome" to listOf("com.android.chrome"),
+            "gmail" to listOf("com.google.android.gm"),
+            "maps" to listOf("com.google.android.apps.maps"),
+            "photos" to listOf("com.google.android.apps.photos"),
+            "play store" to listOf("com.android.vending"),
+            "files" to listOf("com.google.android.documentsui", "com.google.android.apps.nbu.files"),
+            "settings" to listOf("com.android.settings")
+        )
     }
 
     private fun ok(message: String, extras: Map<String, String> = emptyMap()): JsonObject {

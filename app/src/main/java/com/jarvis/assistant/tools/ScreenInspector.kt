@@ -811,8 +811,11 @@ class ScreenInspector(private val context: Context) {
     private fun performForwardAction(service: JarvisAccessibilityService): Boolean {
         val root = service.rootInActiveWindow
         if (root != null) {
-            // Try clicking a visible Forward / Next button first (browsers, readers, installers).
-            val forwardNode = findNodeByLabelContains(root, listOf("forward", "go forward", "next"))
+            // Only click exact navigation labels so video cards like "Up next" are never clicked.
+            val forwardNode = findNodeByExactLabels(
+                root,
+                setOf("forward", "go forward", "navigate forward", "next", "next page")
+            )
             if (forwardNode != null && forwardNode.isEnabled && forwardNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 return true
             }
@@ -822,27 +825,59 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val exactSend = findNodeByLabelContains(
-            root,
-            listOf("send message", "send sms", "send prompt", "send")
+        val exactSendLabels = setOf("send", "send message", "send sms", "send prompt", "submit")
+        val excludedTokens = listOf(
+            "feedback", "money", "pay", "gift", "location", "contact",
+            "unsend", "resend", "report", "invite", "link", "file", "photo", "code"
         )
-        if (exactSend != null && !exactSend.className?.toString().orEmpty().contains("EditText", ignoreCase = true)) {
-            return exactSend
+        val sendIdSuffixes = listOf(
+            ":id/send", ":id/send_button", ":id/btn_send", ":id/send_btn", ":id/compose_send_button"
+        )
+        val candidates = ArrayList<Pair<AccessibilityNodeInfo, Rect>>()
+
+        fun collect(node: AccessibilityNodeInfo?) {
+            if (node == null || !node.isVisibleToUser) return
+            val cls = node.className?.toString().orEmpty()
+            val editable = isNodeEditable(node) || cls.contains("EditText", ignoreCase = true)
+            if (!editable && node.isClickable && node.isEnabled) {
+                val label = extractNodeLabel(node).lowercase().trim()
+                val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+                val hasExcluded = excludedTokens.any { label.contains(it) }
+                val labelMatch = !hasExcluded && (
+                    label in exactSendLabels ||
+                        label.startsWith("send message") ||
+                        label.startsWith("send prompt")
+                    )
+                val idMatch = !hasExcluded && sendIdSuffixes.any { viewId.endsWith(it) }
+                if (labelMatch || idMatch) {
+                    val r = Rect()
+                    node.getBoundsInScreen(r)
+                    if (r.width() > 0 && r.height() > 0) {
+                        candidates.add(node to r)
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                collect(node.getChild(i))
+            }
         }
-        return null
+
+        collect(root)
+        // Prefer the bottom-rightmost send button (chat & Gemini prompt bars live at bottom-right).
+        return candidates.maxByOrNull { (_, r) -> r.centerY() * 2 + r.centerX() }?.first
     }
 
-    private fun findNodeByLabelContains(
+    private fun findNodeByExactLabels(
         node: AccessibilityNodeInfo?,
-        keywords: List<String>
+        exactLabels: Set<String>
     ): AccessibilityNodeInfo? {
         if (node == null || !node.isVisibleToUser) return null
-        val label = extractNodeLabel(node).lowercase()
-        if (label.isNotEmpty() && node.isClickable && keywords.any { label == it || label.contains(it) }) {
+        val label = extractNodeLabel(node).lowercase().trim()
+        if (label.isNotEmpty() && node.isClickable && label in exactLabels) {
             return node
         }
         for (i in 0 until node.childCount) {
-            val found = findNodeByLabelContains(node.getChild(i), keywords)
+            val found = findNodeByExactLabels(node.getChild(i), exactLabels)
             if (found != null) return found
         }
         return null

@@ -167,9 +167,9 @@ class JarvisController private constructor(context: Context) {
     fun pauseForConversation() {
         fullLeaveRequested = false
         wakeRequiredAfterPause = true
+        activeSession?.mutePlayback()
         scope.launch {
-            // Brief grace delay so any short acknowledgement finishes before disconnecting.
-            delay(350L)
+            delay(150L)
             micExecutor.execute {
                 activeSession?.stop()
             }

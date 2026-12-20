@@ -18,16 +18,29 @@ class JarvisPreferences(context: Context) {
     private val appContext = context.applicationContext
 
     private val securePrefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            appContext,
-            SECURE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        createEncryptedPrefsOrRecover()
+    }
+
+    private fun createEncryptedPrefsOrRecover(): SharedPreferences {
+        fun buildEncrypted(): SharedPreferences {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                appContext,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+        return runCatching { buildEncrypted() }.getOrElse {
+            // Recover cleanly if Android Keystore invalidated keys after backup/reinstall.
+            runCatching { appContext.deleteSharedPreferences(SECURE_PREFS_NAME) }
+            runCatching { buildEncrypted() }.getOrElse {
+                appContext.getSharedPreferences("${SECURE_PREFS_NAME}_fallback", Context.MODE_PRIVATE)
+            }
+        }
     }
 
     private val prefs: SharedPreferences =

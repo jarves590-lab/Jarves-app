@@ -91,7 +91,7 @@ class AudioSessionRouter(context: Context) {
         focusRequest = null
     }
 
-    private fun hasExternalOutputHeadset(): Boolean {
+    fun hasExternalOutputHeadset(): Boolean {
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         return outputs.any { device ->
             when (device.type) {

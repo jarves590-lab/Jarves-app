@@ -26,6 +26,7 @@ class PcmPlayer(
     private val running = AtomicBoolean(false)
     private val activelyWriting = AtomicBoolean(false)
     private val lastAudioEndMs = AtomicLong(0L)
+    private val estimatedPlayEndMs = AtomicLong(0L)
 
     @Volatile
     private var track: AudioTrack? = null
@@ -40,7 +41,13 @@ class PcmPlayer(
         ).coerceAtLeast(SAMPLE_RATE / 5)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setUsage(
+                if (useMediaOutput) {
+                    AudioAttributes.USAGE_MEDIA
+                } else {
+                    AudioAttributes.USAGE_VOICE_COMMUNICATION
+                }
+            )
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -62,6 +69,7 @@ class PcmPlayer(
 
         audioTrack.play()
         track = audioTrack
+        estimatedPlayEndMs.set(0L)
         running.set(true)
 
         val thread = Thread({
@@ -92,13 +100,15 @@ class PcmPlayer(
                         }
                         continue
                     }
-                    // Wait for real silence (350 ms) before ending the utterance so brief network
-                    // gaps between Gemini audio packets NEVER re-trigger pre-buffer stalls mid-sentence!
+                    // Wait for both real packet silence (350 ms) AND physical AudioTrack buffer drain
+                    // so brief network gaps NEVER stall mid-sentence and TTS_END never fires early while sound still plays.
+                    val nowMs = System.currentTimeMillis()
                     if (activelyWriting.get() &&
-                        System.currentTimeMillis() - lastChunkWrittenMs >= END_OF_SPEECH_GAP_MS
+                        nowMs - lastChunkWrittenMs >= END_OF_SPEECH_GAP_MS &&
+                        nowMs >= estimatedPlayEndMs.get()
                     ) {
                         if (activelyWriting.getAndSet(false)) {
-                            lastAudioEndMs.set(System.currentTimeMillis())
+                            lastAudioEndMs.set(nowMs)
                             onLevel(0f)
                             onPlaybackStateChanged(false)
                         }
@@ -164,12 +174,14 @@ class PcmPlayer(
             }
         }
         activelyWriting.set(false)
+        estimatedPlayEndMs.set(0L)
         lastAudioEndMs.set(System.currentTimeMillis())
         onLevel(0f)
         onPlaybackStateChanged(false)
     }
 
-    fun isPlaying(): Boolean = activelyWriting.get() || queue.isNotEmpty()
+    fun isPlaying(): Boolean =
+        activelyWriting.get() || queue.isNotEmpty() || System.currentTimeMillis() < estimatedPlayEndMs.get()
 
     fun awaitDrain(timeoutMs: Long = 8_000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -197,6 +209,7 @@ class PcmPlayer(
             }
         }
         activelyWriting.set(false)
+        estimatedPlayEndMs.set(0L)
         onLevel(0f)
         onPlaybackStateChanged(false)
     }
@@ -207,6 +220,12 @@ class PcmPlayer(
             audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING
         ) {
             runCatching { audioTrack.play() }
+        }
+        val chunkDurationMs = (chunk.pcm.size * 1000L) / (SAMPLE_RATE * 2)
+        if (chunkDurationMs > 0L) {
+            val now = System.currentTimeMillis()
+            val base = maxOf(estimatedPlayEndMs.get(), now)
+            estimatedPlayEndMs.set(base + chunkDurationMs)
         }
         var offset = 0
         val data = chunk.pcm

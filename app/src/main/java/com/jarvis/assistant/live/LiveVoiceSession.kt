@@ -49,14 +49,18 @@ class LiveVoiceSession(
         },
         onPlaybackStateChanged = { playing ->
             if (playing) {
+                bargeInFrames = 0
                 logEvent("TTS_START")
                 markActivity()
                 awaitingResponseSinceMs = 0L
                 updateState(OrbState.SPEAKING)
-            } else if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
-                logEvent("TTS_END")
-                markActivity()
-                updateState(OrbState.LISTENING)
+            } else {
+                lastTtsEndMs = SystemClock.elapsedRealtime()
+                if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
+                    logEvent("TTS_END")
+                    markActivity()
+                    updateState(OrbState.LISTENING)
+                }
             }
         }
     )
@@ -105,6 +109,12 @@ class LiveVoiceSession(
     @Volatile
     private var silenceMutedLogged = false
     @Volatile
+    private var lastTtsEndMs = 0L
+    @Volatile
+    private var bargeInFrames = 0
+    @Volatile
+    private var hadSpeechDuringSetup = false
+    @Volatile
     private var wakeAckJob: Job? = null
     @Volatile
     private var healthWatchJob: Job? = null
@@ -144,6 +154,9 @@ class LiveVoiceSession(
         awaitingResponseSinceMs = 0L
         lastServerEventMs = SystemClock.elapsedRealtime()
         silenceMutedLogged = false
+        lastTtsEndMs = 0L
+        bargeInFrames = 0
+        hadSpeechDuringSetup = false
 
         // Start WebSocket handshake immediately in parallel with mic startup.
         connectSocket(apiKey)
@@ -167,7 +180,11 @@ class LiveVoiceSession(
             onLevel = { level ->
                 lastMicLevel = level
                 val now = SystemClock.elapsedRealtime()
-                if (level > SPEECH_ACTIVITY_THRESHOLD) {
+                if (!setupCompleted && level > SPEECH_ACTIVITY_THRESHOLD) {
+                    hadSpeechDuringSetup = true
+                }
+                val echoSuppressed = isLoudspeakerEchoWindow(now) && level < BARGE_IN_LEVEL_THRESHOLD
+                if (!echoSuppressed && level > SPEECH_ACTIVITY_THRESHOLD) {
                     if (silenceMutedLogged) {
                         silenceMutedLogged = false
                         logEvent("UNMUTE: speech detected after extended silence")
@@ -210,6 +227,10 @@ class LiveVoiceSession(
 
     fun requestVoiceReconnect() {
         pendingVoiceReconnect.set(true)
+    }
+
+    fun mutePlayback() {
+        pcmPlayer.interrupt()
     }
 
     fun sendVisionFrame(jpegBase64: String) {
@@ -259,17 +280,18 @@ class LiveVoiceSession(
                         if (!active.get()) break
                         forwardChunkIfOwner(chunk)
                     }
+                    val bufferedHasSpeech = hadSpeechDuringSetup || buffered.any { hasSpeechEnergy(it) }
                     // On an auto-answered Busy Call, speak FIRST immediately so the caller
                     // never hears awkward silence waiting for someone to talk.
                     if (isBusyCallMode && greetedCaller.compareAndSet(false, true)) {
                         newClient.sendClientUserText(
                             "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner (for example: 'Hello, ami ekhon ektu busy achi... bolo ki dorkar?'), ask how you can help, and listen carefully."
                         )
-                    } else if (!isBusyCallMode && lastMicLevel < SPEECH_ACTIVITY_THRESHOLD && greetedOnStart.compareAndSet(false, true)) {
-                        // Give an instant warm greeting right after tapping the orb so the user
-                        // immediately hears feedback that Jarvis is live and listening.
+                    } else if (!isBusyCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
+                        // Give an instant warm greeting right after tapping the orb ONLY if the user
+                        // did not already start speaking a command while the socket was connecting.
                         newClient.sendClientUserText(
-                            "The user just tapped to start a live call. Say a tiny 1-second warm greeting right now (like 'হ্যাঁ, বলো!' or 'আমি শুনছি।') and listen immediately."
+                            "[SYSTEM] Live voice session connected. Say ONLY a tiny 1-second warm greeting right now (like 'হ্যাঁ, বলো!' or 'আমি শুনছি।') and listen immediately. Do NOT call any tools or run any routines for this greeting."
                         )
                     }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -545,9 +567,25 @@ class LiveVoiceSession(
 
     private fun forwardChunkIfOwner(pcm: ByteArray) {
         // Owner voiceprint lock is enforced strictly at wake-up (WakeWordEngine) and on
-        // manual unlocked taps. Once a live session is active, always stream audio smoothly
-        // and immediately detect dead/dropped WebSockets via send() return value.
-        val sent = client?.sendAudioChunk(pcm) ?: false
+        // manual unlocked taps. While Jarvis is speaking on the built-in loudspeaker,
+        // gate speaker echo with silent comfort frames unless the user clearly barges in,
+        // preventing self-interruption (choppy voice) and self-echo fake commands.
+        val outgoing: ByteArray = if (isLoudspeakerEchoWindow()) {
+            if (lastMicLevel >= BARGE_IN_LEVEL_THRESHOLD) {
+                bargeInFrames++
+            } else {
+                bargeInFrames = 0
+            }
+            if (bargeInFrames >= BARGE_IN_MIN_FRAMES) {
+                pcm
+            } else {
+                if (pcm.size == SILENT_PCM_CHUNK.size) SILENT_PCM_CHUNK else ByteArray(pcm.size)
+            }
+        } else {
+            bargeInFrames = 0
+            pcm
+        }
+        val sent = client?.sendAudioChunk(outgoing) ?: false
         if (sent) {
             consecutiveSendFailures = 0
         } else if (setupCompleted) {
@@ -558,6 +596,28 @@ class LiveVoiceSession(
                 reconnectQuietly()
             }
         }
+    }
+
+    private fun isLoudspeakerEchoWindow(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        if (isBusyCallMode || audioRouter.hasExternalOutputHeadset()) return false
+        return pcmPlayer.isPlaying() || (lastTtsEndMs > 0L && nowMs - lastTtsEndMs < ECHO_TAIL_MS)
+    }
+
+    private fun hasSpeechEnergy(pcm: ByteArray): Boolean {
+        val samples = pcm.size / 2
+        if (samples <= 0) return false
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort()
+            val norm = sample / 32768.0
+            sumSq += norm * norm
+            i += 2
+        }
+        val rms = kotlin.math.sqrt(sumSq / samples).toFloat()
+        return (rms * 3.8f) > SPEECH_ACTIVITY_THRESHOLD
     }
 
     private fun logEvent(msg: String) {
@@ -575,6 +635,10 @@ class LiveVoiceSession(
 
     companion object {
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.025f
+        private const val BARGE_IN_LEVEL_THRESHOLD = 0.26f
+        private const val BARGE_IN_MIN_FRAMES = 2
+        private const val ECHO_TAIL_MS = 260L
+        private val SILENT_PCM_CHUNK = ByteArray(MicRecorder.CHUNK_BYTES)
         private const val OWNER_GRACE_WINDOW_MS = 12_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
