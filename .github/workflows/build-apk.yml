@@ -30,10 +30,10 @@ jobs:
           rm -f local.properties
           sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
 
-      - name: Build Debug APK
+      - name: Run Unit Tests and Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk

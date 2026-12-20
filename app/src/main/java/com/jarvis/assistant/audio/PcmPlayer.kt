@@ -4,6 +4,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,7 +30,13 @@ class PcmPlayer(
     private val activelyWriting = AtomicBoolean(false)
     private val lastAudioEndMs = AtomicLong(0L)
     private val estimatedPlayEndMs = AtomicLong(0L)
+    private val totalUnderruns = AtomicInteger(0)
+    private val callbackExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "JarvisPcmCallbacks").apply { isDaemon = true }
+    }
 
+    @Volatile
+    private var lastRawUnderruns = 0
     @Volatile
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
@@ -96,6 +105,8 @@ class PcmPlayer(
 
         audioTrack.play()
         track = audioTrack
+        lastRawUnderruns = runCatching { audioTrack.underrunCount }.getOrDefault(0)
+        totalUnderruns.set(0)
         estimatedPlayEndMs.set(0L)
         running.set(true)
 
@@ -113,13 +124,13 @@ class PcmPlayer(
                         val waited = System.currentTimeMillis() - preBufferStartMs
                         if (waited >= PREBUFFER_MAX_WAIT_MS) {
                             if (!activelyWriting.getAndSet(true)) {
-                                onPlaybackStateChanged(true)
+                                dispatchPlaybackState(true)
                             }
                             for (buffered in preBuffer) {
                                 if (!running.get()) break
                                 if (buffered.generation != generation.get()) continue
                                 writeChunk(audioTrack, buffered)
-                                onLevel(computeRmsLevel(buffered.pcm))
+                                dispatchLevel(computeRmsLevel(buffered.pcm))
                                 lastChunkWrittenMs = System.currentTimeMillis()
                             }
                             preBuffer.clear()
@@ -136,8 +147,9 @@ class PcmPlayer(
                     ) {
                         if (activelyWriting.getAndSet(false)) {
                             lastAudioEndMs.set(nowMs)
-                            onLevel(0f)
-                            onPlaybackStateChanged(false)
+                            checkUnderruns(audioTrack)
+                            dispatchLevel(0f)
+                            dispatchPlaybackState(false)
                         }
                     }
                     continue
@@ -146,7 +158,7 @@ class PcmPlayer(
                     continue
                 }
                 if (!activelyWriting.get()) {
-                    // Jitter pre-buffer (~220 ms) ONLY at the start of a new reply to stop opening-syllable chop.
+                    // Jitter pre-buffer (~160 ms) ONLY at the start of a new reply to stop opening-syllable chop.
                     if (preBuffer.isEmpty()) {
                         preBufferStartMs = System.currentTimeMillis()
                     }
@@ -157,12 +169,12 @@ class PcmPlayer(
                         continue
                     }
                     activelyWriting.set(true)
-                    onPlaybackStateChanged(true)
+                    dispatchPlaybackState(true)
                     for (buffered in preBuffer) {
                         if (!running.get()) break
                         if (buffered.generation != generation.get()) continue
                         writeChunk(audioTrack, buffered)
-                        onLevel(computeRmsLevel(buffered.pcm))
+                        dispatchLevel(computeRmsLevel(buffered.pcm))
                         lastChunkWrittenMs = System.currentTimeMillis()
                     }
                     preBuffer.clear()
@@ -170,11 +182,12 @@ class PcmPlayer(
                     continue
                 }
                 writeChunk(audioTrack, chunk)
-                onLevel(computeRmsLevel(chunk.pcm))
+                checkUnderruns(audioTrack)
+                dispatchLevel(computeRmsLevel(chunk.pcm))
                 lastChunkWrittenMs = System.currentTimeMillis()
             }
-            onLevel(0f)
-            onPlaybackStateChanged(false)
+            dispatchLevel(0f)
+            dispatchPlaybackState(false)
         }, "JarvisPcmPlayer")
         playThread = thread
         thread.start()
@@ -190,6 +203,7 @@ class PcmPlayer(
      * and calls pause() + flush() + play().
      */
     fun interrupt() {
+        val t0 = SystemClock.elapsedRealtime()
         generation.incrementAndGet()
         queue.clear()
         val t = track
@@ -203,9 +217,13 @@ class PcmPlayer(
         activelyWriting.set(false)
         estimatedPlayEndMs.set(0L)
         lastAudioEndMs.set(System.currentTimeMillis())
-        onLevel(0f)
-        onPlaybackStateChanged(false)
+        val flushMs = SystemClock.elapsedRealtime() - t0
+        Log.i("JarvisAudio", "BARGE_IN_FLUSH_MS=$flushMs")
+        dispatchLevel(0f)
+        dispatchPlaybackState(false)
     }
+
+    fun getUnderrunCount(): Int = totalUnderruns.get()
 
     fun isPlaying(): Boolean =
         activelyWriting.get() || queue.isNotEmpty() || System.currentTimeMillis() < estimatedPlayEndMs.get()
@@ -237,8 +255,26 @@ class PcmPlayer(
         }
         activelyWriting.set(false)
         estimatedPlayEndMs.set(0L)
-        onLevel(0f)
-        onPlaybackStateChanged(false)
+        dispatchLevel(0f)
+        dispatchPlaybackState(false)
+    }
+
+    private fun dispatchLevel(level: Float) {
+        runCatching { callbackExecutor.execute { onLevel(level) } }
+    }
+
+    private fun dispatchPlaybackState(playing: Boolean) {
+        runCatching { callbackExecutor.execute { onPlaybackStateChanged(playing) } }
+    }
+
+    private fun checkUnderruns(audioTrack: AudioTrack) {
+        val current = runCatching { audioTrack.underrunCount }.getOrDefault(lastRawUnderruns)
+        val delta = current - lastRawUnderruns
+        if (delta > 0) {
+            lastRawUnderruns = current
+            val total = totalUnderruns.addAndGet(delta)
+            Log.w("JarvisAudio", "AUDIO_UNDERRUN delta=$delta total=$total")
+        }
     }
 
     private fun writeChunk(audioTrack: AudioTrack, chunk: AudioChunk) {
@@ -290,8 +326,8 @@ class PcmPlayer(
 
     companion object {
         const val SAMPLE_RATE = 24_000
-        private const val PREBUFFER_TARGET_BYTES = SAMPLE_RATE * 2 * 220 / 1000 // ~220 ms @ 24 kHz mono 16-bit
-        private const val PREBUFFER_MAX_WAIT_MS = 300L
+        private const val PREBUFFER_TARGET_BYTES = SAMPLE_RATE * 2 * 160 / 1000 // ~160 ms @ 24 kHz mono 16-bit
+        private const val PREBUFFER_MAX_WAIT_MS = 200L
         private const val END_OF_SPEECH_GAP_MS = 550L
     }
 }

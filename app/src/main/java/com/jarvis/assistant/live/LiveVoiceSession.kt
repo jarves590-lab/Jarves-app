@@ -121,6 +121,8 @@ class LiveVoiceSession(
     @Volatile
     private var sessionStartedMs = 0L
     @Volatile
+    private var lastTurnLatencyMs = 0L
+    @Volatile
     private var wakeAckJob: Job? = null
     @Volatile
     private var healthWatchJob: Job? = null
@@ -244,6 +246,8 @@ class LiveVoiceSession(
     }
 
     fun isSilentInCallSession(): Boolean = inSilentUserCallMode
+    fun getLastTurnLatencyMs(): Long = lastTurnLatencyMs
+    fun getAudioUnderrunCount(): Int = pcmPlayer.getUnderrunCount()
 
     fun sendVisionFrame(jpegBase64: String) {
         if (active.get() && setupCompleted) {
@@ -314,9 +318,12 @@ class LiveVoiceSession(
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {
                     if (!active.get() || pcmBytes.size < 2) return
-                    lastServerEventMs = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    lastServerEventMs = now
                     if (awaitingResponseSinceMs != 0L) {
-                        logEvent("LLM_RESPONSE: audio started")
+                        lastTurnLatencyMs = (now - awaitingResponseSinceMs).coerceAtLeast(1L)
+                        logEvent("LLM_RESPONSE: audio started (MIC_TO_FIRST_AUDIO_MS=$lastTurnLatencyMs underruns=${pcmPlayer.getUnderrunCount()})")
+                        Log.i("JarvisLatency", "MIC_TO_FIRST_AUDIO_MS=$lastTurnLatencyMs underruns=${pcmPlayer.getUnderrunCount()}")
                         awaitingResponseSinceMs = 0L
                     }
                     wakeAckJob?.cancel()

@@ -76,6 +76,9 @@ class JarvisPreferences(context: Context) {
     private val _busyCallModeFlow = MutableStateFlow(isBusyCallModeEnabled())
     val busyCallModeFlow: StateFlow<Boolean> = _busyCallModeFlow.asStateFlow()
 
+    private val _memoryIncognitoFlow = MutableStateFlow(isMemoryIncognito())
+    val memoryIncognitoFlow: StateFlow<Boolean> = _memoryIncognitoFlow.asStateFlow()
+
     private val gson = Gson()
 
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
@@ -283,6 +286,39 @@ class JarvisPreferences(context: Context) {
         prefs.edit().putString(KEY_ROUTINES, gson.toJson(routines)).apply()
     }
 
+    // ---- Additive Feature Flags & Memory Privacy Controls (All Backward-Compatible) ----
+
+    fun isLiveMonitoringEnabled(): Boolean = prefs.getBoolean(KEY_FEATURE_LIVE_MONITORING, true)
+    fun setLiveMonitoringEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FEATURE_LIVE_MONITORING, enabled).apply()
+    }
+
+    fun isRecoveryEngineEnabled(): Boolean = prefs.getBoolean(KEY_FEATURE_RECOVERY_ENGINE, true)
+    fun setRecoveryEngineEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FEATURE_RECOVERY_ENGINE, enabled).apply()
+    }
+
+    fun isMemoryV2Enabled(): Boolean = prefs.getBoolean(KEY_FEATURE_MEMORY_V2, true)
+    fun setMemoryV2Enabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FEATURE_MEMORY_V2, enabled).apply()
+    }
+
+    fun isMemoryIncognito(): Boolean = prefs.getBoolean(KEY_MEMORY_INCOGNITO, false)
+    fun setMemoryIncognito(incognito: Boolean) {
+        prefs.edit().putBoolean(KEY_MEMORY_INCOGNITO, incognito).apply()
+        _memoryIncognitoFlow.value = incognito
+    }
+
+    fun isFileTransferV2Enabled(): Boolean = prefs.getBoolean(KEY_FEATURE_FILE_TRANSFER_V2, true)
+    fun setFileTransferV2Enabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FEATURE_FILE_TRANSFER_V2, enabled).apply()
+    }
+
+    fun isAgentSystemsEnabled(): Boolean = prefs.getBoolean(KEY_FEATURE_AGENT_SYSTEMS, true)
+    fun setAgentSystemsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FEATURE_AGENT_SYSTEMS, enabled).apply()
+    }
+
     private fun saveTrainingNotes(notes: List<String>) {
         prefs.edit().putString(KEY_TRAINING_NOTES, gson.toJson(notes)).apply()
         _trainingNotesFlow.value = notes
@@ -319,6 +355,12 @@ class JarvisPreferences(context: Context) {
         private const val KEY_BUSY_CALL_NOTE = "busy_call_mode_note"
         private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
         private const val KEY_ROUTINES = "saved_routines"
+        private const val KEY_FEATURE_LIVE_MONITORING = "feature_live_monitoring"
+        private const val KEY_FEATURE_RECOVERY_ENGINE = "feature_recovery_engine"
+        private const val KEY_FEATURE_MEMORY_V2 = "feature_memory_v2"
+        private const val KEY_MEMORY_INCOGNITO = "memory_incognito_paused"
+        private const val KEY_FEATURE_FILE_TRANSFER_V2 = "feature_file_transfer_v2"
+        private const val KEY_FEATURE_AGENT_SYSTEMS = "feature_agent_systems"
         private const val MAX_TRAINING_NOTES = 50
     }
 }

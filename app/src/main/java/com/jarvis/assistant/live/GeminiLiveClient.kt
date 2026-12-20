@@ -7,6 +7,13 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisConstants
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,6 +22,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Low-latency OkHttp WebSocket client for the Gemini Live BidiGenerateContent API.
@@ -39,7 +47,12 @@ class GeminiLiveClient(
     }
 
     private val gson = Gson()
+    @Volatile
     private var webSocket: WebSocket? = null
+    private var ioScope: CoroutineScope? = null
+    private var sendChannel: Channel<String>? = null
+    private var receiveChannel: Channel<String>? = null
+    private val lastSendHealthy = AtomicBoolean(true)
 
     fun connect(
         apiKey: String,
@@ -52,6 +65,30 @@ class GeminiLiveClient(
         includeSessionFeatures: Boolean = true,
         listener: Listener
     ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val outCh = Channel<String>(capacity = 96, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val inCh = Channel<String>(capacity = 128, onBufferOverflow = BufferOverflow.SUSPEND)
+        ioScope = scope
+        sendChannel = outCh
+        receiveChannel = inCh
+        lastSendHealthy.set(true)
+
+        // Dedicated send coroutine so urgent audio thread never blocks on OkHttp socket locks.
+        scope.launch(Dispatchers.IO) {
+            for (payload in outCh) {
+                val ws = webSocket
+                val ok = if (ws != null) runCatching { ws.send(payload) }.getOrDefault(false) else false
+                lastSendHealthy.set(ok)
+            }
+        }
+
+        // Dedicated receive coroutine so OkHttp reader never stalls on JSON parse or Base64 decode.
+        scope.launch(Dispatchers.Default) {
+            for (raw in inCh) {
+                handleJsonMessage(raw, listener)
+            }
+        }
+
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
@@ -70,24 +107,32 @@ class GeminiLiveClient(
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                handleJsonMessage(text, listener)
+                if (inCh.trySend(text).isFailure) {
+                    handleJsonMessage(text, listener)
+                }
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
                 // Gemini Live sends UTF-8 JSON inside binary WebSocket frames.
-                handleJsonMessage(bytes.utf8(), listener)
+                val utf8 = bytes.utf8()
+                if (inCh.trySend(utf8).isFailure) {
+                    handleJsonMessage(utf8, listener)
+                }
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                lastSendHealthy.set(false)
                 ws.close(code, reason)
                 listener.onClosed(code, reason)
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                lastSendHealthy.set(false)
                 listener.onClosed(code, reason)
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                lastSendHealthy.set(false)
                 val httpCode = response?.code
                 val throwableMsg = t.message
                 val msg = when {
@@ -103,6 +148,7 @@ class GeminiLiveClient(
 
     fun sendAudioChunk(pcmBytes: ByteArray): Boolean {
         val ws = webSocket ?: return false
+        val ch = sendChannel
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
         val audio = JsonObject().apply {
             addProperty("mimeType", "audio/pcm;rate=16000")
@@ -114,7 +160,12 @@ class GeminiLiveClient(
         val root = JsonObject().apply {
             add("realtimeInput", realtimeInput)
         }
-        return runCatching { ws.send(gson.toJson(root)) }.getOrDefault(false)
+        val json = gson.toJson(root)
+        return if (ch != null) {
+            ch.trySend(json).isSuccess && lastSendHealthy.get()
+        } else {
+            runCatching { ws.send(json) }.getOrDefault(false)
+        }
     }
 
     /**
@@ -131,7 +182,11 @@ class GeminiLiveClient(
         val root = JsonObject().apply {
             add("realtimeInput", realtimeInput)
         }
-        webSocket?.send(gson.toJson(root))
+        val json = gson.toJson(root)
+        val ch = sendChannel
+        if (ch == null || ch.trySend(json).isFailure) {
+            webSocket?.send(json)
+        }
     }
 
     fun sendClientUserText(text: String) {
@@ -172,6 +227,13 @@ class GeminiLiveClient(
     }
 
     fun close(code: Int = 1000, reason: String = "done") {
+        lastSendHealthy.set(false)
+        runCatching { sendChannel?.close() }
+        sendChannel = null
+        runCatching { receiveChannel?.close() }
+        receiveChannel = null
+        runCatching { ioScope?.cancel() }
+        ioScope = null
         val ws = webSocket
         webSocket = null
         ws?.close(code, reason)

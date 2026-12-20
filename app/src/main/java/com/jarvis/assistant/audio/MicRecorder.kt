@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
@@ -32,6 +33,7 @@ class MicRecorder(context: Context) {
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
 
     @SuppressLint("MissingPermission")
     fun start(
@@ -51,7 +53,7 @@ class MicRecorder(context: Context) {
             onError("mic unavailable")
             return false
         }
-        val bufferSize = maxOf(minBuf, CHUNK_BYTES * 4)
+        val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 8)
 
         val sharedCallMode = preferPlainMic || isExternalVoipActive(-1)
         val sourceOrder = if (sharedCallMode) {
@@ -237,6 +239,8 @@ class MicRecorder(context: Context) {
         aec = null
         runCatching { ns?.release() }
         ns = null
+        runCatching { agc?.release() }
+        agc = null
         runCatching { audioRecord?.release() }
         audioRecord = null
     }
@@ -321,6 +325,8 @@ class MicRecorder(context: Context) {
         aec = null
         runCatching { ns?.release() }
         ns = null
+        runCatching { agc?.release() }
+        agc = null
         // Skip attaching a second hardware AEC when WhatsApp/Messenger already owns the HAL call AEC.
         if (!skipHardwareAec && AcousticEchoCanceler.isAvailable()) {
             runCatching {
@@ -330,6 +336,11 @@ class MicRecorder(context: Context) {
         if (NoiseSuppressor.isAvailable()) {
             runCatching {
                 ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }
+        }
+        if (AutomaticGainControl.isAvailable()) {
+            runCatching {
+                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
             }
         }
     }
