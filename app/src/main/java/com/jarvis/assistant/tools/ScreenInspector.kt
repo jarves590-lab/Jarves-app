@@ -472,7 +472,7 @@ class ScreenInspector(private val context: Context) {
         if (node != null) {
             var current: AccessibilityNodeInfo? = node
             var depth = 0
-            while (current != null && depth < 4) {
+            while (current != null && depth < 2) {
                 val canPerform = if (longPress) current.isLongClickable else current.isClickable
                 if (canPerform && current.performAction(actionId)) {
                     return true
@@ -985,6 +985,11 @@ class ScreenInspector(private val context: Context) {
             labelsMatch(prevTarget.label, requestedLabel)
         ) {
             return prevTarget
+        }
+
+        // Never blindly re-bind "(no label)" elements after screen changes to avoid clicking the wrong icon.
+        if (requestedLabel.trim().equals("(no label)", ignoreCase = true)) {
+            return null
         }
 
         // Smart re-bind path: find the matching label in the live snapshot (preferring closest bounds).
