@@ -54,7 +54,8 @@ class LiveScreenMonitor(
     )
 
     private val appContext = service.applicationContext
-    private val stateLock = Object()
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val stateLock = java.lang.Object()
     @Volatile
     private var currentState = LiveScreenState()
     @Volatile

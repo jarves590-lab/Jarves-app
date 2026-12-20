@@ -503,9 +503,22 @@ class FileTransferCoordinator(
         val qTokens = TransliterationNormalizer.canonicalTokens(query, dropStopWords = false)
         val cTokens = TransliterationNormalizer.canonicalTokens(candidateName, dropStopWords = false)
         if (qTokens.isNotEmpty() && qTokens.all { it in cTokens }) {
-            // Boost when all query words match a multi-word contact name, slightly scaled by specificity.
             val specificity = qTokens.size.toFloat() / cTokens.size.coerceAtLeast(1)
             return maxOf(baseSim, 0.85f + 0.14f * specificity)
+        }
+        val qWords = TransliterationNormalizer.transliterateBengaliToLatin(query).lowercase()
+            .split(Regex("""\s+""")).filter { it.length >= 3 }
+        val cWords = TransliterationNormalizer.transliterateBengaliToLatin(candidateName).lowercase()
+            .split(Regex("""\s+""")).filter { it.length >= 2 }
+        if (qWords.isNotEmpty() && cWords.isNotEmpty()) {
+            val wordScores = qWords.map { qw ->
+                cWords.maxOf { cw -> TransliterationNormalizer.nameSimilarity(qw, cw) }
+            }
+            if (wordScores.all { it >= 0.82f }) {
+                val avgWordSim = wordScores.average().toFloat()
+                val specificity = qWords.size.toFloat() / cWords.size.coerceAtLeast(1)
+                return maxOf(baseSim, (avgWordSim * 0.94f) + (0.05f * specificity))
+            }
         }
         return baseSim
     }

@@ -37,7 +37,42 @@ object TransliterationNormalizer {
         "jonmodin" to "birthday", "birthday" to "birthday", "bday" to "birthday",
         "pochondo" to "favorite", "priyo" to "favorite", "favourite" to "favorite", "favorite" to "favorite",
         "khabar" to "food", "food" to "food", "biryani" to "biryani", "biriyani" to "biryani", "kacchi" to "kacchi",
-        "cha" to "tea", "chaa" to "tea", "tea" to "tea", "kofi" to "coffee", "coffee" to "coffee"
+        "cha" to "tea", "chaa" to "tea", "tea" to "tea", "kofi" to "coffee", "coffee" to "coffee",
+        // Bilingual Bengali-phonetic <-> English nouns for cross-script recall
+        "nam" to "name", "naam" to "name", "name" to "name",
+        "sahar" to "city", "sahare" to "city", "shohor" to "city", "shohore" to "city", "city" to "city",
+        "sakal" to "morning", "sakale" to "morning", "shokal" to "morning", "morning" to "morning",
+        "mayer" to "mother", "abbur" to "father", "babar" to "father",
+        "riport" to "report", "report" to "report",
+        "farmyat" to "format", "farmyate" to "format", "format" to "format",
+        "janmadin" to "birthday", "priya" to "favorite",
+        "programing" to "programming", "programming" to "programming",
+        "bhasa" to "language", "language" to "language",
+        "basa" to "home", "basar" to "home",
+        "rautar" to "router", "router" to "router",
+        "lyaptap" to "laptop", "laptop" to "laptop",
+        "madel" to "model", "model" to "model",
+        "afis" to "office", "afiser" to "office", "office" to "office",
+        "imeil" to "email", "email" to "email",
+        "debh" to "dev", "dev" to "dev", "bild" to "build", "build" to "build",
+        "futbal" to "football", "football" to "football", "dal" to "team", "team" to "team",
+        "saptahante" to "weekend", "weekend" to "weekend", "pari" to "reading", "reading" to "reading",
+        "bhayes" to "voice", "voice" to "voice",
+        "gram" to "village", "gramer" to "village", "village" to "village",
+        "jela" to "district", "jelay" to "district", "district" to "district",
+        "kalar" to "color", "color" to "color", "thim" to "theme", "theme" to "theme",
+        "mobail" to "mobile", "mobile" to "mobile", "databes" to "database", "database" to "database",
+        "atamesan" to "automation", "automation" to "automation",
+        "oyarkflo" to "workflow", "oarkflo" to "workflow", "workflow" to "workflow",
+        "kuriyar" to "courier", "courier" to "courier",
+        "iutiub" to "youtube", "iutiube" to "youtube", "youtube" to "youtube",
+        "plelist" to "playlist", "playlist" to "playlist",
+        "tapmatra" to "Celsius", "tapmatrar" to "Celsius", "ekak" to "unit", "unit" to "unit",
+        "jaruri" to "emergency", "emergency" to "emergency",
+        "byakap" to "backup", "backup" to "backup",
+        "kantakt" to "contact", "contact" to "contact",
+        "seb" to "saved", "sebh" to "saved", "saved" to "saved",
+        "faile" to "file"
     )
 
     private val STOP_WORDS = setOf(
@@ -62,15 +97,30 @@ object TransliterationNormalizer {
         val out = LinkedHashSet<String>(rawWords.size * 2)
         for (word in rawWords) {
             if (dropStopWords && word in STOP_WORDS) continue
-            val syn = CANONICAL_SYNONYMS[word] ?: word
-            out.add(syn)
-            val stem = phoneticSkeleton(syn)
-            if (stem.length >= 2) {
-                out.add(stem)
+            addWordAndStems(word, out)
+            // Also strip common Bengali genitive/locative/accusative case suffixes (-er, -ke, -te, -re, -r, -e)
+            for (suffix in BENGALI_CASE_SUFFIXES) {
+                if (word.length >= suffix.length + 3 && word.endsWith(suffix)) {
+                    val stripped = word.dropLast(suffix.length)
+                    if (!dropStopWords || stripped !in STOP_WORDS) {
+                        addWordAndStems(stripped, out)
+                    }
+                }
             }
         }
         return out
     }
+
+    private fun addWordAndStems(word: String, out: MutableSet<String>) {
+        val syn = CANONICAL_SYNONYMS[word]?.lowercase(Locale.US) ?: word
+        out.add(syn)
+        val stem = phoneticSkeleton(syn)
+        if (stem.length >= 2) {
+            out.add(stem)
+        }
+    }
+
+    private val BENGALI_CASE_SUFFIXES = listOf("er", "ke", "te", "re", "ay", "r", "e")
 
     /**
      * Computes fuzzy similarity in [0, 1] between two Bengali/Banglish/English names or labels.
