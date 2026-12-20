@@ -193,18 +193,30 @@ object TransliterationNormalizer {
                 i++
                 continue
             }
-            val next = if (i + 1 < input.length) input[i + 1] else '\u0000'
-            val mappedConsonant = mapBengaliConsonant(ch)
+            val rawNext = if (i + 1 < input.length) input[i + 1] else '\u0000'
+            val hasNukta = rawNext == '\u09BC'
+            val step = if (hasNukta) 2 else 1
+            val afterConsonant = if (i + step < input.length) input[i + step] else '\u0000'
+
+            val mappedConsonant = if (hasNukta) {
+                when (ch) {
+                    'য' -> "y"
+                    'ড', 'ঢ' -> "r"
+                    else -> mapBengaliConsonant(ch)
+                }
+            } else {
+                mapBengaliConsonant(ch)
+            }
             if (mappedConsonant != null) {
                 sb.append(mappedConsonant)
                 // Inherent vowel 'a' unless followed by hasant (্), vowel sign, or word boundary consonant
-                val nextIsVowelSign = isBengaliVowelSign(next)
-                val nextIsHasant = next == '্'
-                val atWordEnd = next == '\u0000' || next.isWhitespace() || (!isBengaliChar(next))
+                val nextIsVowelSign = isBengaliVowelSign(afterConsonant)
+                val nextIsHasant = afterConsonant == '্'
+                val atWordEnd = afterConsonant == '\u0000' || afterConsonant.isWhitespace() || (!isBengaliChar(afterConsonant))
                 if (!nextIsVowelSign && !nextIsHasant && !atWordEnd) {
                     sb.append('a')
                 }
-                i++
+                i += step
                 continue
             }
             val mappedVowel = mapBengaliVowelOrSign(ch)
@@ -213,7 +225,7 @@ object TransliterationNormalizer {
                 i++
                 continue
             }
-            if (ch == '্' || ch == '়') {
+            if (ch == '্' || ch == '\u09BC') {
                 i++
                 continue
             }
@@ -248,11 +260,11 @@ object TransliterationNormalizer {
         'ব' -> "b"
         'ভ' -> "bh"
         'ম' -> "m"
-        'র', 'ড়', 'ঢ়', 'ড়', 'ঢ়' -> "r"
+        'র', '\u09DC', '\u09DD' -> "r"
         'ল' -> "l"
         'শ', 'ষ', 'স' -> "s"
         'হ' -> "h"
-        'য়', 'য়' -> "y"
+        '\u09DF' -> "y"
         'ঁ' -> "n"
         'ঃ' -> "h"
         else -> null
