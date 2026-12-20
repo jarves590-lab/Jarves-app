@@ -21,14 +21,25 @@ class CallReceiver : BroadcastReceiver() {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         val controller = JarvisController.getInstance(context.applicationContext)
 
-        if (!controller.prefs.isBusyCallModeEnabled()) return
+        if (controller.prefs.isBusyCallModeEnabled()) {
+            when (state) {
+                TelephonyManager.EXTRA_STATE_RINGING -> controller.onIncomingCallWhileBusy()
+                TelephonyManager.EXTRA_STATE_IDLE -> {
+                    controller.onUserSimCallStateChanged(false)
+                    controller.onCallEndedWhileBusy()
+                }
+            }
+            return
+        }
 
+        // Normal mode (Busy Call Mode OFF): keep Jarvis completely silent while the user is on a phone call.
         when (state) {
-            TelephonyManager.EXTRA_STATE_RINGING -> {
-                controller.onIncomingCallWhileBusy()
+            TelephonyManager.EXTRA_STATE_RINGING,
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> {
+                controller.onUserSimCallStateChanged(true)
             }
             TelephonyManager.EXTRA_STATE_IDLE -> {
-                controller.onCallEndedWhileBusy()
+                controller.onUserSimCallStateChanged(false)
             }
         }
     }

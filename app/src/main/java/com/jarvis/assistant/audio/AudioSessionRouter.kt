@@ -7,6 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.telephony.TelephonyManager
 
 /**
  * Configures communication audio mode, transient audio focus, and speakerphone routing for AEC,
@@ -14,8 +15,11 @@ import android.os.Build
  */
 class AudioSessionRouter(context: Context) {
 
+    private val appContext = context.applicationContext
     private val audioManager =
-        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val telephonyManager =
+        appContext.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
 
     private var focusRequest: AudioFocusRequest? = null
     private var previousMode: Int = AudioManager.MODE_NORMAL
@@ -35,13 +39,18 @@ class AudioSessionRouter(context: Context) {
     fun isExternalCallActive(ownRecordSessionId: Int = -1): Boolean {
         if (preservingExternalCall) return true
         val mode = audioManager.mode
-        if (!ownsCommunicationMode && (
-                mode == AudioManager.MODE_IN_COMMUNICATION ||
-                    mode == AudioManager.MODE_IN_CALL
-                )
-        ) {
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) {
             return true
         }
+        if (!ownsCommunicationMode && mode == AudioManager.MODE_IN_COMMUNICATION) {
+            return true
+        }
+        val simCallBusy = runCatching {
+            @Suppress("DEPRECATION")
+            telephonyManager.callState != TelephonyManager.CALL_STATE_IDLE
+        }.getOrDefault(false)
+        if (simCallBusy) return true
+
         val activeConfigs = runCatching { audioManager.activeRecordingConfigurations }.getOrNull()
         if (activeConfigs != null && activeConfigs.any { cfg ->
                 cfg.clientAudioSessionId != ownRecordSessionId &&

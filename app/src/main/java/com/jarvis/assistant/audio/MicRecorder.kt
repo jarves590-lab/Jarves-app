@@ -222,6 +222,8 @@ class MicRecorder(context: Context) {
         return true
     }
 
+    fun currentAudioSessionId(): Int = audioRecord?.audioSessionId ?: -1
+
     fun stop() {
         running.set(false)
         runCatching { audioRecord?.stop() }

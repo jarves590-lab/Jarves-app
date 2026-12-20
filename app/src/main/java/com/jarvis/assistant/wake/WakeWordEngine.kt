@@ -141,7 +141,15 @@ class WakeWordEngine(
                     // Ignore partialResult completely; only fire on finalized exact matches.
                     if (rec.acceptWaveForm(buffer, read)) {
                         val text = extractText(rec.result)
-                        if (text in JarvisConstants.WAKE_PHRASES) {
+                        val activeCall = isCallCurrentlyActive(activeRecord.audioSessionId)
+                        // During an active SIM or WhatsApp/Messenger call, require explicit
+                        // "hey jarvis" or "ok jarvis" so normal phone conversation never triggers Jarvis.
+                        val phraseMatched = if (activeCall) {
+                            text == "hey jarvis" || text == "ok jarvis"
+                        } else {
+                            text in JarvisConstants.WAKE_PHRASES
+                        }
+                        if (phraseMatched) {
                             val ownerPrint = if (prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
                             val allowed = ownerPrint == null ||
                                 speakerVerifier.isOwner(ringBuffer.snapshot(), ownerPrint)
@@ -261,6 +269,21 @@ class WakeWordEngine(
             enableNoiseCancellation(revived.audioSessionId)
         }
         return revived
+    }
+
+    private fun isCallCurrentlyActive(ownSessionId: Int): Boolean {
+        val mode = audioManager.mode
+        if (mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_RINGTONE
+        ) {
+            return true
+        }
+        val activeConfigs = runCatching { audioManager.activeRecordingConfigurations }.getOrNull()
+        return activeConfigs != null && activeConfigs.any { cfg ->
+            cfg.clientAudioSessionId != ownSessionId &&
+                cfg.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        }
     }
 
     private fun isRecordSilencedByFramework(sessionId: Int): Boolean {

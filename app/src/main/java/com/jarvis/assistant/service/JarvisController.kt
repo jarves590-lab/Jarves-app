@@ -57,6 +57,8 @@ class JarvisController private constructor(context: Context) {
 
     @Volatile
     private var busyCallSessionActive = false
+    @Volatile
+    private var userSimCallActive = false
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
     val orbState: StateFlow<OrbState> = _orbState.asStateFlow()
@@ -259,6 +261,17 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    fun onUserSimCallStateChanged(inCall: Boolean) {
+        userSimCallActive = inCall
+        if (inCall && !busyCallSessionActive) {
+            val current = activeSession
+            if (current != null && !current.isSilentInCallSession()) {
+                // Immediately mute and move Jarvis into silent standby whenever the user is on a phone call.
+                pauseForConversation()
+            }
+        }
+    }
+
     fun onCallEndedWhileBusy() {
         if (!busyCallSessionActive) return
         busyCallSessionActive = false
@@ -309,6 +322,8 @@ class JarvisController private constructor(context: Context) {
             toolDispatcher = toolDispatcher,
             bypassVoiceLock = isBusyCall,
             isBusyCallMode = isBusyCall,
+            forceSilentUserCallMode = !isBusyCall && userSimCallActive,
+            onAutoQuietForCall = { pauseForConversation() },
             onStateChanged = { state ->
                 _orbState.value = state
                 updateFloatingStatusOrb(state, _phoneTaskRunning.value)

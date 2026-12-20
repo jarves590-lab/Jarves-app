@@ -31,6 +31,8 @@ class LiveVoiceSession(
     private val toolDispatcher: ToolDispatcher,
     private val bypassVoiceLock: Boolean = false,
     private val isBusyCallMode: Boolean = false,
+    private val forceSilentUserCallMode: Boolean = false,
+    private val onAutoQuietForCall: () -> Unit = {},
     private val onStateChanged: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPhoneTaskRunning: (Boolean) -> Unit,
@@ -115,6 +117,10 @@ class LiveVoiceSession(
     @Volatile
     private var hadSpeechDuringSetup = false
     @Volatile
+    private var inSilentUserCallMode = false
+    @Volatile
+    private var sessionStartedMs = 0L
+    @Volatile
     private var wakeAckJob: Job? = null
     @Volatile
     private var healthWatchJob: Job? = null
@@ -141,10 +147,14 @@ class LiveVoiceSession(
 
         toolDispatcher.resetTaskState()
         audioRouter.acquire(isBusyCall = isBusyCallMode)
-        if (!isBusyCallMode) {
+        inSilentUserCallMode = !isBusyCallMode &&
+            (forceSilentUserCallMode || audioRouter.isPreservingExternalCall())
+        sessionStartedMs = SystemClock.elapsedRealtime()
+        if (!isBusyCallMode && !inSilentUserCallMode) {
             ChimePlayer.playConnectChime()
         }
         pcmPlayer.start(useMediaOutput = isBusyCallMode)
+        pcmPlayer.setMuted(inSilentUserCallMode)
         // Single source of truth: show THINKING until setupCompleted confirms live socket readiness.
         updateState(OrbState.THINKING)
         markActivity()
@@ -230,8 +240,10 @@ class LiveVoiceSession(
     }
 
     fun mutePlayback() {
-        pcmPlayer.interrupt()
+        pcmPlayer.setMuted(true)
     }
+
+    fun isSilentInCallSession(): Boolean = inSilentUserCallMode
 
     fun sendVisionFrame(jpegBase64: String) {
         if (active.get() && setupCompleted) {
@@ -251,7 +263,8 @@ class LiveVoiceSession(
             trainingNotes = prefs.getTrainingNotes(),
             savedRoutines = prefs.getRoutines(),
             busyCallActive = isBusyCallMode,
-            busyCallNote = prefs.getBusyCallNote()
+            busyCallNote = prefs.getBusyCallNote(),
+            silentUserCallActive = inSilentUserCallMode
         )
 
         newClient.connect(
@@ -287,9 +300,9 @@ class LiveVoiceSession(
                         newClient.sendClientUserText(
                             "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner (for example: 'Hello, ami ekhon ektu busy achi... bolo ki dorkar?'), ask how you can help, and listen carefully."
                         )
-                    } else if (!isBusyCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
+                    } else if (!isBusyCallMode && !inSilentUserCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
                         // Give an instant warm greeting right after tapping the orb ONLY if the user
-                        // did not already start speaking a command while the socket was connecting.
+                        // is NOT on a phone call and did not already start speaking a command.
                         newClient.sendClientUserText(
                             "[SYSTEM] Live voice session connected. Say ONLY a tiny 1-second warm greeting right now (like 'হ্যাঁ, বলো!' or 'আমি শুনছি।') and listen immediately. Do NOT call any tools or run any routines for this greeting."
                         )
@@ -332,6 +345,19 @@ class LiveVoiceSession(
                     wakeAckJob?.cancel()
                     markActivity()
                     reconnectCount = 0
+                    if (inSilentUserCallMode) {
+                        // User is on an active phone/VoIP call: as soon as the single command turn
+                        // completes, return automatically to silent wake-word standby so Jarvis never
+                        // listens to or responds to the rest of the user's phone conversation!
+                        scope.launch {
+                            delay(900L)
+                            if (active.get() && !userStopped.get() && !toolRunning.get()) {
+                                logEvent("CALL_QUIET: silent in-call command completed -> returning to standby")
+                                onAutoQuietForCall()
+                            }
+                        }
+                        return
+                    }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)
                     }
@@ -356,7 +382,7 @@ class LiveVoiceSession(
                         .replace(Regex("\\s+"), " ")
                         .trim()
                     val isWakeOnly = normalized in setOf("hey jarvis", "ok jarvis", "jarvis", "hi jarvis", "hello jarvis")
-                    if (isWakeOnly) {
+                    if (isWakeOnly && !inSilentUserCallMode) {
                         logEvent("WAKE_WORD_HIT (active session): '$normalized'")
                         wakeAckJob?.cancel()
                         wakeAckJob = scope.launch {
@@ -528,8 +554,35 @@ class LiveVoiceSession(
             while (isActive && active.get() && !userStopped.get()) {
                 delay(1_000L)
                 val now = SystemClock.elapsedRealtime()
+
+                // 1) If a normal live voice session was open and the user enters a SIM or
+                // WhatsApp/Messenger VoIP call, mute immediately and switch to silent standby
+                // so Jarvis NEVER talks over the user's phone conversation!
+                if (!isBusyCallMode &&
+                    !inSilentUserCallMode &&
+                    audioRouter.isExternalCallActive(micRecorder.currentAudioSessionId())
+                ) {
+                    pcmPlayer.setMuted(true)
+                    logEvent("CALL_QUIET: phone/VoIP call started -> muting Jarvis into silent standby")
+                    onAutoQuietForCall()
+                    break
+                }
+
+                // 2) In silent in-call command mode, if no tool ran and 8s passed since last activity,
+                // return quietly to wake-word standby so the user can talk freely on their call.
+                if (inSilentUserCallMode &&
+                    !toolRunning.get() &&
+                    now - sessionStartedMs >= 8_000L &&
+                    now - lastActivityMs >= 6_500L
+                ) {
+                    logEvent("CALL_QUIET: silent in-call window idle -> returning to standby")
+                    onAutoQuietForCall()
+                    break
+                }
+
                 val waitingSince = awaitingResponseSinceMs
-                if (setupCompleted &&
+                if (!inSilentUserCallMode &&
+                    setupCompleted &&
                     !toolRunning.get() &&
                     !pcmPlayer.isPlaying() &&
                     waitingSince > 0L &&

@@ -31,6 +31,15 @@ class PcmPlayer(
     @Volatile
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
+    @Volatile
+    private var muted: Boolean = false
+
+    fun setMuted(mute: Boolean) {
+        muted = mute
+        if (mute) {
+            interrupt()
+        }
+    }
 
     fun start(useMediaOutput: Boolean = false) {
         if (running.get()) return
@@ -172,7 +181,7 @@ class PcmPlayer(
     }
 
     fun enqueue(pcmBytes: ByteArray) {
-        if (!running.get() || pcmBytes.isEmpty()) return
+        if (muted || !running.get() || pcmBytes.isEmpty()) return
         queue.offer(AudioChunk(generation.get(), pcmBytes))
     }
 

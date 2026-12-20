@@ -167,7 +167,8 @@ AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
         trainingNotes: List<String> = emptyList(),
         savedRoutines: Map<String, String> = emptyMap(),
         busyCallActive: Boolean = false,
-        busyCallNote: String = ""
+        busyCallNote: String = "",
+        silentUserCallActive: Boolean = false
     ): String {
         val dateTime = SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", Locale.US).format(Date())
         val safeUserName = userName.trim().ifBlank { "(not set)" }
@@ -194,6 +195,15 @@ You have just answered an incoming SIM phone call on behalf of your owner (${saf
 - Reply thoughtfully, warmly, and empathetically from the caller's perspective — answer basic questions naturally without revealing private passwords, OTPs, or sensitive info.
 - Immediately save a concise summary of the call (caller name/reason/urgency/callback time) using remember_training("[CALL NOTE] ...") so ${safeUserName} sees it when they return.
 - Do NOT execute any phone control actions (tap, open_app, device_setting, etc.) during an incoming call — just talk naturally like your owner and take notes!
+""".trimEnd()
+        } else if (silentUserCallActive) {
+            """
+
+ACTIVE USER PHONE / VOIP CALL — STRICT SILENT MODE (CRITICAL OVERRIDE)
+The user (${safeUserName}) is currently talking to someone else on an active phone / WhatsApp / Messenger call!
+- STAY 100% SILENT: Do NOT chat, do NOT answer conversational remarks, and do NOT give spoken responses while the user is on their phone call.
+- ONLY execute an explicit tool/action command clearly directed at Jarvis (e.g., "Hey Jarvis, send this file", "open WhatsApp", "create a PDF", "save a note", "end call").
+- If what you hear is ordinary phone conversation between the user and the other person on the call (not an explicit command to Jarvis), do NOTHING at all — call NO tools and stay completely quiet.
 """.trimEnd()
         } else {
             ""
