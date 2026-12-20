@@ -515,6 +515,116 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "memory_remember",
+                    "Save a fact, preference, contact alias ('Rahim bhai' -> 'Md. Abdur Rahim'), or important date into the encrypted on-device Memory Vault. Secrets are automatically blocked.",
+                    props = mapOf(
+                        "content" to prop("string", "Fact, preference, or note to remember"),
+                        "category" to prop("string", "Optional category: profile, preference, contact_alias, location, date, routine, general"),
+                        "alias_phrase" to prop("string", "Optional nickname/alias (e.g. 'Rahim bhai') when saving a contact alias"),
+                        "canonical_contact" to prop("string", "Optional exact contact name that alias_phrase refers to")
+                    ),
+                    required = listOf("content")
+                )
+            )
+
+            add(
+                decl(
+                    "memory_recall",
+                    "Search the encrypted Memory Vault for stored facts, preferences, contact aliases, or past task episodes ('ki mone rekhecho?'). If empty, tell the user honestly you do not remember.",
+                    props = mapOf(
+                        "query" to prop("string", "Topic, person, or empty string to list summary by category")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "memory_forget",
+                    "Permanently delete a specific memory ('bhule jao <x>') or wipe all memories ('shob bhule jao', requires user_confirmed=true) with verified hard deletion.",
+                    props = mapOf(
+                        "query" to prop("string", "Keyword or memory to delete"),
+                        "wipe_all" to prop("boolean", "True only when user asks to wipe everything ('shob bhule jao')"),
+                        "user_confirmed" to prop("boolean", "True after user confirms wiping all memories")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "memory_incognito",
+                    "Pause (incognito=true) or resume (incognito=false) the Memory Vault. While paused, nothing is read or written.",
+                    props = mapOf(
+                        "paused" to prop("boolean", "True to enable incognito pause, false to resume memory")
+                    ),
+                    required = listOf("paused")
+                )
+            )
+
+            add(
+                decl(
+                    "transfer_file",
+                    "Safely resolve recipient (contacts + Bengali/English aliases) and file (existence, non-empty, size limit, sensitivity), enforce read-back confirmation, and launch targeted file share.",
+                    props = mapOf(
+                        "recipient" to prop("string", "Recipient name, alias (e.g. 'Rahim bhai'), or phone/email"),
+                        "filename" to prop("string", "Exact filename or stem in Downloads/Jarvis or Downloads"),
+                        "target_app" to prop("string", "Target channel: whatsapp, telegram, messenger, gmail, bluetooth, or sms"),
+                        "save_alias" to prop("string", "Optional alias phrase to save once recipient is confirmed"),
+                        "user_confirmed" to prop("boolean", "True after user confirms 'Sending <file> to <recipient> on <app>?'")
+                    ),
+                    required = listOf("recipient", "filename", "target_app")
+                )
+            )
+
+            add(
+                decl(
+                    "verify_file_delivery",
+                    "Verify on the live screen that the open chat matches the recipient and displays the sent file bubble/indicator before claiming file delivery succeeded.",
+                    props = mapOf(
+                        "recipient" to prop("string", "Expected recipient name"),
+                        "filename" to prop("string", "Expected filename"),
+                        "target_app" to prop("string", "Target channel: whatsapp, telegram, messenger, gmail, bluetooth, or sms")
+                    ),
+                    required = listOf("recipient", "filename", "target_app")
+                )
+            )
+
+            add(
+                decl(
+                    "transfer_history",
+                    "Read the local metadata-only file transfer audit log (time, file, recipient, app, result).",
+                    props = mapOf(
+                        "limit" to prop("integer", "Max entries to return (1..20)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "diagnose_and_recover",
+                    "Run the self-healing Recovery Engine on the current screen to classify popups, spinners, hidden targets, or wrong apps and apply the safest recovery step (or escalate logins/OTP/CAPTCHA/permissions).",
+                    props = mapOf(
+                        "expected_package" to prop("string", "Optional expected foreground app package"),
+                        "target_label" to prop("string", "Optional target element label currently being searched for")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "undo_last_action",
+                    "Safely undo the last reversible UI action (back navigation or clearing an unsent draft). Never claims undo for already-sent messages."
+                )
+            )
+
+            add(
+                decl(
+                    "export_diagnostics",
+                    "Export the secret-redacted structured task observability log (plan, actions, screen hashes, recoveries, latency, audio underruns) to Downloads/Jarvis/jarvis_diagnostics.json."
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

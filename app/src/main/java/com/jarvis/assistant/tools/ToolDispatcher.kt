@@ -6,9 +6,14 @@ import android.graphics.Color
 import android.os.PowerManager
 import android.util.Log
 import com.google.gson.JsonObject
+import com.jarvis.assistant.agent.AgentSystemsHub
+import com.jarvis.assistant.agent.RecoveryEngine
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.memory.MemoryLayer
+import com.jarvis.assistant.memory.SqliteMemoryBackend
 import com.jarvis.assistant.service.JarvisAccessibilityService
+import com.jarvis.assistant.transfer.FileTransferCoordinator
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -35,6 +40,15 @@ class ToolDispatcher(
     private val screenInspector = ScreenInspector(appContext)
     private val directTools = DirectTools(appContext)
     private val fileTools = FileTools(appContext)
+    private val memoryVault by lazy { SqliteMemoryBackend.getVault(appContext, prefs) }
+    private val transferCoordinator by lazy { FileTransferCoordinator(memoryVault) }
+    private val recoveryEngine = RecoveryEngine()
+    val agentSystems by lazy {
+        AgentSystemsHub(
+            memoryVault = memoryVault,
+            isEnabledProvider = { prefs.isAgentSystemsEnabled() }
+        )
+    }
     private val executor = Executors.newCachedThreadPool { r ->
         Thread(r, "JarvisToolWorker").apply { isDaemon = true }
     }
@@ -53,16 +67,20 @@ class ToolDispatcher(
         lastActionSignature = ""
         lastActionAtMs = 0L
         repeatCount = 0
+        recoveryEngine.reset()
+        runCatching { agentSystems.resetForNewTask() }
     }
 
     fun cancel() {
         cancelled.set(true)
+        runCatching { agentSystems.triggerInstantStop() }
     }
 
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
-            "open_app", "open_url", "call_contact", "device_setting"
+            "open_app", "open_url", "call_contact", "device_setting",
+            "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action"
         )
     }
 
@@ -128,8 +146,12 @@ class ToolDispatcher(
         qaLog("ROUTE_SELECTED: tool=$name step=$stepsUsed")
         qaLog("PARAMS_EXTRACTED: tool=$name $actionSig")
 
+        val beforeMonitorState = JarvisAccessibilityService.instance?.liveScreenMonitor?.latestState()
+        val beforePkg = beforeMonitorState?.packageName.orEmpty()
+        val beforeHash = beforeMonitorState?.treeHash.orEmpty()
+
         val timeoutSec = when (name) {
-            "create_file", "create_workflow_json", "see_screen", "export_memory", "import_memory" -> FILE_TOOL_TIMEOUT_SECONDS
+            "create_file", "create_workflow_json", "see_screen", "export_memory", "import_memory", "export_diagnostics", "transfer_file" -> FILE_TOOL_TIMEOUT_SECONDS
             else -> TOOL_TIMEOUT_SECONDS
         }
         val future = executor.submit(Callable { executeTool(name, args) })
@@ -150,8 +172,27 @@ class ToolDispatcher(
             fail("tool_error", t.message ?: "Tool execution failed.")
         }
 
-        // Show completion pill for file creation or task done.
+        // Show completion pill for file creation or task done, and record action + critic journal.
         val ok = result.get("ok")?.asBoolean ?: false
+        val afterMonitorState = JarvisAccessibilityService.instance?.liveScreenMonitor?.latestState()
+        val afterPkg = afterMonitorState?.packageName.orEmpty()
+        val afterHash = afterMonitorState?.treeHash.orEmpty()
+        if (prefs.isAgentSystemsEnabled() && name != "inspect_screen") {
+            val mutating = name in setOf("tap", "type_text", "scroll")
+            val submitted = (name == "type_text" && args.bool("submit", false))
+            runCatching {
+                agentSystems.recordAction(
+                    toolName = name,
+                    summary = name,
+                    beforePackage = beforePkg,
+                    beforeHash = beforeHash,
+                    afterPackage = afterPkg,
+                    afterHash = afterHash,
+                    wasSubmittedOrSent = submitted
+                )
+                agentSystems.evaluateStepWithCritic(name, ok, beforeHash, afterHash, afterPkg, mutating)
+            }
+        }
         qaLog("FINAL_STATE: tool=$name ok=$ok")
         if (name == "create_file") {
             val fname = result.get("filename")?.asString.orEmpty()
@@ -215,6 +256,16 @@ class ToolDispatcher(
             "set_voice" -> "voice: ${args.str("name")}"
             "leave_session" -> "leaving session"
             "pause_jarvis" -> "paused (say hey jarvis)"
+            "memory_remember" -> "memory saved"
+            "memory_recall" -> "recalling memory"
+            "memory_forget" -> "forgetting memory"
+            "memory_incognito" -> if (args.bool("paused", false)) "memory: paused" else "memory: active"
+            "transfer_file" -> "transfer: ${args.str("filename")}"
+            "verify_file_delivery" -> "verifying delivery"
+            "transfer_history" -> "transfer log"
+            "diagnose_and_recover" -> "self-healing check"
+            "undo_last_action" -> "undoing last step"
+            "export_diagnostics" -> "exporting diagnostics"
             "task_done" -> "done"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
         }
@@ -416,8 +467,56 @@ class ToolDispatcher(
                     addProperty("message", "Paused. Stay silent until the user says Hey Jarvis.")
                 }
             }
+            "memory_remember" -> handleMemoryRemember(
+                content = args.str("content"),
+                category = args.str("category", "general"),
+                aliasPhrase = args.str("alias_phrase"),
+                canonicalContact = args.str("canonical_contact")
+            )
+            "memory_recall" -> handleMemoryRecall(args.str("query"))
+            "memory_forget" -> handleMemoryForget(
+                query = args.str("query"),
+                wipeAll = args.bool("wipe_all", false),
+                userConfirmed = args.bool("user_confirmed", false)
+            )
+            "memory_incognito" -> {
+                val paused = args.bool("paused", false)
+                prefs.setMemoryIncognito(paused)
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("incognito_paused", paused)
+                    addProperty(
+                        "message",
+                        if (paused) "Memory Vault paused (incognito mode ON — nothing will be read or saved)."
+                        else "Memory Vault resumed."
+                    )
+                }
+            }
+            "transfer_file" -> handleVerifiedTransferFile(
+                recipientQuery = args.str("recipient"),
+                filenameQuery = args.str("filename"),
+                targetApp = args.str("target_app", "whatsapp"),
+                saveAlias = args.str("save_alias"),
+                userConfirmed = args.bool("user_confirmed", false)
+            )
+            "verify_file_delivery" -> handleVerifyFileDelivery(
+                recipient = args.str("recipient"),
+                filename = args.str("filename"),
+                targetApp = args.str("target_app", "whatsapp")
+            )
+            "transfer_history" -> handleTransferHistory(args.int("limit", 10))
+            "diagnose_and_recover" -> handleDiagnoseAndRecover(
+                expectedPackage = args.str("expected_package"),
+                targetLabel = args.str("target_label")
+            )
+            "undo_last_action" -> handleUndoLastAction()
+            "export_diagnostics" -> handleExportDiagnostics()
             "task_done" -> {
                 val summary = args.str("summary")
+                if (prefs.isMemoryV2Enabled() && summary.isNotBlank()) {
+                    val curPkg = JarvisAccessibilityService.instance?.currentPackageName.orEmpty()
+                    runCatching { memoryVault.recordTaskEpisode(summary, curPkg, succeeded = true) }
+                }
                 resetTaskState()
                 JsonObject().apply {
                     addProperty("ok", true)
@@ -710,7 +809,19 @@ class ToolDispatcher(
     }
 
     private fun handleRememberTraining(rawNote: String): JsonObject {
-        val saved = prefs.addTrainingNote(rawNote)
+        val fromRestricted = JarvisAccessibilityService.instance?.liveScreenMonitor?.isCurrentScreenPrivacyRestricted() == true
+        if (prefs.isMemoryV2Enabled()) {
+            val writeRes = memoryVault.remember(
+                rawContent = rawNote,
+                layer = MemoryLayer.SEMANTIC,
+                category = "training",
+                fromRestrictedScreen = fromRestricted
+            )
+            if (!writeRes.saved && writeRes.blockedReason?.startsWith("secret_") == true) {
+                return fail("blocked_secret", "Refused to store secret/credential (${writeRes.blockedReason}).")
+            }
+        }
+        val saved = if (fromRestricted || prefs.isMemoryIncognito()) false else prefs.addTrainingNote(rawNote)
         return if (saved) {
             qaLog("MEMORY_SAVED: training_note_total=${prefs.getTrainingNotes().size}")
             JsonObject().apply {
@@ -719,7 +830,7 @@ class ToolDispatcher(
                 addProperty("total_notes", prefs.getTrainingNotes().size)
             }
         } else {
-            fail("invalid_note", "Note cannot be empty.")
+            fail("invalid_or_blocked_note", "Note cannot be saved (empty, incognito mode, or contains a secret).")
         }
     }
 
@@ -728,12 +839,380 @@ class ToolDispatcher(
     }
 
     private fun handleForgetTraining(query: String): JsonObject {
-        val removed = prefs.forgetTrainingNoteMatching(query)
+        val removedLegacy = prefs.forgetTrainingNoteMatching(query)
+        val removedVault = if (prefs.isMemoryV2Enabled()) memoryVault.forgetMatching(query) else 0
+        val total = removedLegacy + removedVault
         return JsonObject().apply {
             addProperty("ok", true)
-            addProperty("removed", removed)
-            addProperty("message", if (removed > 0) "Removed $removed training note(s)." else "No matching note found.")
+            addProperty("removed", total)
+            addProperty("message", if (total > 0) "Deleted $total matching memory item(s)." else "No matching memory found.")
         }
+    }
+
+    private fun handleMemoryRemember(
+        content: String,
+        category: String,
+        aliasPhrase: String,
+        canonicalContact: String
+    ): JsonObject {
+        if (!prefs.isMemoryV2Enabled()) {
+            return handleRememberTraining(content)
+        }
+        val fromRestricted = JarvisAccessibilityService.instance?.liveScreenMonitor?.isCurrentScreenPrivacyRestricted() == true
+        val res = if (aliasPhrase.isNotBlank() && canonicalContact.isNotBlank()) {
+            memoryVault.rememberContactAlias(aliasPhrase, canonicalContact)
+        } else {
+            memoryVault.remember(
+                rawContent = content,
+                layer = MemoryLayer.SEMANTIC,
+                category = category.ifBlank { "general" },
+                fromRestrictedScreen = fromRestricted
+            )
+        }
+        if (!res.saved) {
+            return fail(res.blockedReason ?: "memory_blocked", "Could not store memory (${res.blockedReason ?: "blocked"}).")
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Saved to encrypted Memory Vault.")
+            if (res.significantConflict && !res.supersededContent.isNullOrBlank()) {
+                addProperty("conflict_updated", true)
+                addProperty("previous_value", res.supersededContent)
+                addProperty("hint", "Mention briefly that you updated the old value ('${res.supersededContent}') and ask if they want to revert.")
+            }
+        }
+    }
+
+    private fun handleMemoryRecall(query: String): JsonObject {
+        if (prefs.isMemoryIncognito()) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("count", 0)
+                addProperty("memories", "Memory Vault is currently paused (incognito mode).")
+            }
+        }
+        val items = if (query.isBlank()) {
+            memoryVault.listActiveRecords().take(15)
+        } else {
+            memoryVault.queryRelevant(query, topK = 8).map { it.record }
+        }
+        if (items.isEmpty()) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("count", 0)
+                addProperty("memories", "No matching memory stored. Tell the user honestly you do not remember — do NOT guess.")
+            }
+        }
+        val grouped = items.joinToString("\n") { "- [${it.layer.name.lowercase()}/${it.category}] ${it.content}" }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            addProperty("memories", grouped)
+        }
+    }
+
+    private fun handleMemoryForget(query: String, wipeAll: Boolean, userConfirmed: Boolean): JsonObject {
+        if (wipeAll) {
+            if (!userConfirmed) {
+                return fail(
+                    "needs_confirmation",
+                    "Ask the user once to confirm wiping ALL stored memories ('shob bhule jabo?'), then call memory_forget with wipe_all=true and user_confirmed=true."
+                )
+            }
+            val count = memoryVault.wipeAll()
+            prefs.clearTrainingNotes()
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("removed", count)
+                addProperty("verified_empty", memoryVault.listActiveRecords().isEmpty())
+                addProperty("message", "Wiped all memories permanently ($count encrypted records removed).")
+            }
+        }
+        return handleForgetTraining(query)
+    }
+
+    private fun handleVerifiedTransferFile(
+        recipientQuery: String,
+        filenameQuery: String,
+        targetApp: String,
+        saveAlias: String,
+        userConfirmed: Boolean
+    ): JsonObject {
+        if (!prefs.isFileTransferV2Enabled()) {
+            return directTools.shareSavedFile(filenameQuery, targetApp)
+        }
+        val contacts = directTools.queryAllContacts().map { (n, p) ->
+            FileTransferCoordinator.ContactCandidate(displayName = n, phoneOrHandle = p, isSavedContact = true)
+        }
+        val visibleLabels = JarvisAccessibilityService.instance?.liveScreenMonitor?.latestState()?.visibleLabels.orEmpty()
+        val files = listDownloadFileCandidates()
+        val netStatus = directTools.getDeviceStatus().get("network")?.asString.orEmpty()
+        val online = !netStatus.equals("offline", ignoreCase = true)
+
+        return when (val plan = transferCoordinator.planTransfer(
+            recipientQuery = recipientQuery,
+            fileQueries = listOf(filenameQuery),
+            targetAppName = targetApp,
+            contacts = contacts,
+            availableFiles = files,
+            visibleChatNames = visibleLabels,
+            userConfirmed = userConfirmed,
+            networkAvailable = online
+        )) {
+            is FileTransferCoordinator.TransferPlan.BlockedOrDisambiguate ->
+                fail(plan.errorCode, plan.messageForUser)
+
+            is FileTransferCoordinator.TransferPlan.NeedsConfirmation ->
+                fail("needs_confirmation", plan.promptToAskUser)
+
+            is FileTransferCoordinator.TransferPlan.ReadyToSend -> {
+                if (saveAlias.isNotBlank()) {
+                    memoryVault.rememberContactAlias(saveAlias, plan.recipient.displayName, plan.channel.displayName)
+                }
+                val file = plan.files.first()
+                val shareRes = directTools.shareSavedFile(file.displayName, plan.channel.key)
+                val launched = shareRes.get("ok")?.asBoolean ?: false
+                transferCoordinator.recordTransferAudit(
+                    fileName = file.displayName,
+                    sizeBytes = file.sizeBytes,
+                    recipientName = plan.recipient.displayName,
+                    targetApp = plan.channel.displayName,
+                    outcome = if (launched) "share_staged" else "share_launch_failed",
+                    deliveryVerified = false
+                )
+                if (!launched) return shareRes
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("recipient", plan.recipient.displayName)
+                    addProperty("filename", file.displayName)
+                    addProperty("channel", plan.channel.displayName)
+                    addProperty(
+                        "message",
+                        "${plan.readBackSummary} Share intent opened — now select '${plan.recipient.displayName}' on screen, tap Send, and call verify_file_delivery('${plan.recipient.displayName}', '${file.displayName}', '${plan.channel.key}') to confirm delivery."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleVerifyFileDelivery(
+        recipient: String,
+        filename: String,
+        targetApp: String
+    ): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+            ?: return fail("accessibility_disabled", "Enable phone control to verify delivery on screen.")
+        val state = svc.liveScreenMonitor?.forceRefreshNow()
+        val pkg = state?.packageName?.ifBlank { svc.currentPackageName } ?: svc.currentPackageName
+        val labels = state?.visibleLabels.orEmpty()
+        val channel = FileTransferCoordinator.TargetChannel.fromName(targetApp)
+        val check = transferCoordinator.verifyDeliveryOnScreen(
+            channel = channel,
+            expectedRecipient = recipient,
+            expectedFileName = filename,
+            currentPackage = pkg,
+            visibleScreenLabels = labels
+        )
+        transferCoordinator.recordTransferAudit(
+            fileName = filename,
+            sizeBytes = 0L,
+            recipientName = recipient,
+            targetApp = channel.displayName,
+            outcome = if (check.verified) "delivered_verified" else (check.failureReason ?: "unverified"),
+            deliveryVerified = check.verified
+        )
+        return if (check.verified) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("delivery_verified", true)
+                addProperty("evidence", check.evidenceFound.orEmpty())
+            }
+        } else {
+            fail(
+                check.failureReason ?: "delivery_not_proven",
+                "Delivery is NOT yet proven on screen (${check.failureReason}). Inspect screen, retry once if unsent, or tell the user."
+            )
+        }
+    }
+
+    private fun handleTransferHistory(limit: Int): JsonObject {
+        val logs = transferCoordinator.getRecentTransferLog(limit)
+        val text = if (logs.isEmpty()) {
+            "No file transfers recorded in this session yet."
+        } else {
+            logs.joinToString("\n") {
+                "- ${it.fileName} -> ${it.recipientName} on ${it.targetApp}: ${it.outcome} (verified=${it.deliveryVerified})"
+            }
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", logs.size)
+            addProperty("history", text)
+        }
+    }
+
+    private fun handleDiagnoseAndRecover(expectedPackage: String, targetLabel: String): JsonObject {
+        if (!prefs.isRecoveryEngineEnabled()) {
+            return screenInspector.inspect()
+        }
+        val svc = JarvisAccessibilityService.instance
+            ?: return fail("accessibility_disabled", "Enable phone control in Settings.")
+        val st = svc.liveScreenMonitor?.forceRefreshNow()
+        val obs = RecoveryEngine.ScreenObservation(
+            currentPackage = st?.packageName ?: svc.currentPackageName,
+            expectedPackage = expectedPackage,
+            treeHash = st?.treeHash.orEmpty(),
+            targetLabel = targetLabel,
+            visibleLabels = st?.visibleLabels.orEmpty(),
+            hasDialogOrPopup = st?.hasDialogOrPopup ?: false,
+            hasPermissionPrompt = st?.hasPermissionPrompt ?: false,
+            hasSpinner = st?.hasSpinner ?: false,
+            hasErrorToast = st?.hasErrorToast ?: false,
+            keyboardOpen = st?.keyboardOpen ?: false,
+            hasPasswordNode = st?.hasPasswordNode ?: false,
+            scrollableBelow = st?.scrollableBelow ?: false,
+            scrollableAbove = st?.scrollableAbove ?: false
+        )
+        val decision = recoveryEngine.planNextStep(obs)
+        agentSystems.recordEvent("RECOVERY_DECISION", "issue=${decision.issueType} action=${decision.action}")
+
+        return when (decision.action) {
+            RecoveryEngine.RecoveryActionType.ESCALATE_TO_USER ->
+                fail("escalate_${decision.issueType.name.lowercase()}", decision.escalationMessage ?: "Ask the user for help.")
+
+            RecoveryEngine.RecoveryActionType.WAIT_SETTLE ->
+                screenInspector.waitAndInspect(1_200L)
+
+            RecoveryEngine.RecoveryActionType.SCROLL_TO_FIND ->
+                screenInspector.scroll(decision.scrollDirection ?: "down", "step")
+
+            RecoveryEngine.RecoveryActionType.PRESS_BACK ->
+                screenInspector.pressKey("back")
+
+            RecoveryEngine.RecoveryActionType.DISMISS_HARMLESS_POPUP -> {
+                val snap = screenInspector.inspect()
+                val label = decision.dismissButtonLabel.orEmpty()
+                val elementsText = snap.get("elements")?.asString.orEmpty()
+                val match = Regex("""\[(\d+)]\s+\w+\s+"([^"]+)"""").findAll(elementsText)
+                    .firstOrNull { it.groupValues[2].equals(label, ignoreCase = true) }
+                if (match != null) {
+                    val res = screenInspector.tap(match.groupValues[1].toInt(), match.groupValues[2], "tap", false)
+                    if (res.get("ok")?.asBoolean == true && prefs.isMemoryV2Enabled()) {
+                        memoryVault.recordTaskEpisode(
+                            taskSummary = "Dismissed popup '$label'",
+                            appName = obs.currentPackage,
+                            succeeded = true,
+                            issueHit = decision.issueType.name,
+                            recoverySolution = "Tap '$label'"
+                        )
+                    }
+                    res
+                } else {
+                    screenInspector.pressKey("back")
+                }
+            }
+
+            RecoveryEngine.RecoveryActionType.RELAUNCH_APP ->
+                if (expectedPackage.isNotBlank()) directTools.openApp(expectedPackage) else screenInspector.pressKey("back")
+
+            RecoveryEngine.RecoveryActionType.GO_HOME_AND_RETRY ->
+                screenInspector.pressKey("home")
+        }
+    }
+
+    private fun handleUndoLastAction(): JsonObject {
+        val plan = agentSystems.popUndoPlan()
+        if (!plan.canUndo) {
+            return fail("cannot_undo", plan.message)
+        }
+        return when (plan.undoKind) {
+            AgentSystemsHub.UndoKind.NAVIGATE_BACK -> screenInspector.pressKey("back")
+            AgentSystemsHub.UndoKind.CLEAR_DRAFT_INPUT -> {
+                val snap = screenInspector.inspect()
+                val elementsText = snap.get("elements")?.asString.orEmpty()
+                val firstInput = Regex("""\[(\d+)]\s+input\s+"([^"]+)"""").find(elementsText)
+                if (firstInput != null) {
+                    screenInspector.typeText(firstInput.groupValues[1].toInt(), firstInput.groupValues[2], "", submit = false, clearFirst = true)
+                } else {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "No active draft field visible to clear.")
+                    }
+                }
+            }
+            AgentSystemsHub.UndoKind.IRREVERSIBLE -> fail("cannot_undo", plan.message)
+        }
+    }
+
+    private fun handleExportDiagnostics(): JsonObject {
+        val mon = JarvisAccessibilityService.instance?.liveScreenMonitor
+        val json = agentSystems.exportStructuredDiagnosticsJson(
+            framesSent = mon?.framesSentCount?.get() ?: 0,
+            framesMasked = mon?.framesMaskedOrSkipped?.get() ?: 0
+        )
+        return fileTools.createFile(
+            format = "json",
+            filename = "jarvis_diagnostics.json",
+            title = "jarvis_diagnostics",
+            content = json,
+            openAfterSave = false
+        )
+    }
+
+    private fun listDownloadFileCandidates(): List<FileTransferCoordinator.FileCandidate> {
+        val out = ArrayList<FileTransferCoordinator.FileCandidate>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            runCatching {
+                val cursor = appContext.contentResolver.query(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(
+                        android.provider.MediaStore.Downloads._ID,
+                        android.provider.MediaStore.Downloads.DISPLAY_NAME,
+                        android.provider.MediaStore.Downloads.MIME_TYPE,
+                        android.provider.MediaStore.Downloads.SIZE,
+                        android.provider.MediaStore.Downloads.DATE_MODIFIED
+                    ),
+                    null,
+                    null,
+                    "${android.provider.MediaStore.Downloads.DATE_MODIFIED} DESC"
+                )
+                cursor?.use { c ->
+                    while (c.moveToNext() && out.size < 80) {
+                        val id = c.getLong(0)
+                        val name = c.getString(1).orEmpty()
+                        val mime = c.getString(2).orEmpty().ifBlank { "*/*" }
+                        val size = c.getLong(3)
+                        val mod = c.getLong(4) * 1000L
+                        if (name.isNotEmpty()) {
+                            out.add(
+                                FileTransferCoordinator.FileCandidate(
+                                    displayName = name,
+                                    mimeType = mime,
+                                    sizeBytes = size,
+                                    modifiedAtMs = mod,
+                                    uriOrPath = "content://media/external/downloads/$id"
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+            dir.walkTopDown().maxDepth(2).filter { it.isFile }.take(80).forEach { f ->
+                out.add(
+                    FileTransferCoordinator.FileCandidate(
+                        displayName = f.name,
+                        mimeType = "*/*",
+                        sizeBytes = f.length(),
+                        modifiedAtMs = f.lastModified(),
+                        uriOrPath = f.absolutePath
+                    )
+                )
+            }
+        }
+        return out
     }
 
     private fun handleSetVoice(rawName: String): JsonObject {

@@ -34,18 +34,21 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk
+      - name: Rename APK and Test Report
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk
+          cp app/build/test-results/testDebugUnitTest/TEST-com.jarvis.assistant.JarvisEndToEndVerificationTest.xml Jarvis-test-report.xml
 
       - name: Publish direct APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Jarvis-debug.apk --clobber
+            gh release upload latest Jarvis-debug.apk Jarvis-test-report.xml --clobber
           else
-            gh release create latest Jarvis-debug.apk \
+            gh release create latest Jarvis-debug.apk Jarvis-test-report.xml \
               --title "Jarvis Latest Debug APK" \
               --notes "Direct APK download (no ZIP needed)."
           fi

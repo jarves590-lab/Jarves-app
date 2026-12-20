@@ -123,6 +123,8 @@ class LiveVoiceSession(
     @Volatile
     private var lastTurnLatencyMs = 0L
     @Volatile
+    private var latestUserTranscript = ""
+    @Volatile
     private var wakeAckJob: Job? = null
     @Volatile
     private var healthWatchJob: Job? = null
@@ -261,6 +263,16 @@ class LiveVoiceSession(
         val newClient = GeminiLiveClient()
         client = newClient
 
+        val vaultBlock = if (prefs.isMemoryV2Enabled()) {
+            runCatching {
+                com.jarvis.assistant.memory.SqliteMemoryBackend
+                    .getVault(context, prefs)
+                    .buildPromptMemoryBlock(latestUserTranscript)
+            }.getOrDefault("")
+        } else {
+            ""
+        }
+
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
@@ -268,7 +280,8 @@ class LiveVoiceSession(
             savedRoutines = prefs.getRoutines(),
             busyCallActive = isBusyCallMode,
             busyCallNote = prefs.getBusyCallNote(),
-            silentUserCallActive = inSilentUserCallMode
+            silentUserCallActive = inSilentUserCallMode,
+            memoryVaultBlock = vaultBlock
         )
 
         newClient.connect(
@@ -380,6 +393,7 @@ class LiveVoiceSession(
                 override fun onInputTranscription(text: String) {
                     val cleaned = text.trim()
                     if (cleaned.isEmpty()) return
+                    latestUserTranscript = cleaned
                     lastServerEventMs = SystemClock.elapsedRealtime()
                     if (awaitingResponseSinceMs != 0L) {
                         awaitingResponseSinceMs = lastServerEventMs

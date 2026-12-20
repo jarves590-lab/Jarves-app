@@ -40,7 +40,8 @@ fun TrainingMemoryScreen(
     onAddNote: (String) -> Unit,
     onRemoveNote: (Int) -> Unit,
     onClearAll: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenMemoryVault: (() -> Unit)? = null
 ) {
     val palette = LocalJarvisPalette.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
@@ -62,6 +63,34 @@ fun TrainingMemoryScreen(
             style = JarvisTypography.bodyLight,
             color = palette.secondary
         )
+
+        if (onOpenMemoryVault != null) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(onePx, palette.divider)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenMemoryVault
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "encrypted memory vault",
+                    style = JarvisTypography.bodyLight,
+                    color = palette.primary
+                )
+                Text(
+                    text = "open",
+                    style = JarvisTypography.statusMono,
+                    color = palette.secondary
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

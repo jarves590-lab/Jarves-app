@@ -48,6 +48,7 @@ import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
+import com.jarvis.assistant.ui.settings.MemoryVaultScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
 import com.jarvis.assistant.ui.settings.TrainingMemoryScreen
 import com.jarvis.assistant.ui.settings.VoiceLockScreen
@@ -65,7 +66,8 @@ class MainActivity : ComponentActivity() {
         VOICE_PICKER,
         ACCESSIBILITY_EXPLAINER,
         VOICE_LOCK,
-        TRAINING
+        TRAINING,
+        MEMORY_VAULT
     }
 
     private lateinit var controller: JarvisController
@@ -102,12 +104,14 @@ class MainActivity : ComponentActivity() {
             val voiceLockEnabled by controller.prefs.voiceLockEnabledFlow.collectAsState()
             val hasVoiceprint by controller.prefs.hasVoiceprintFlow.collectAsState()
             val trainingNotes by controller.prefs.trainingNotesFlow.collectAsState()
+            val memoryIncognito by controller.prefs.memoryIncognitoFlow.collectAsState()
             val transientError by controller.transientError.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
+                    Route.MEMORY_VAULT -> Route.TRAINING
                     Route.API_KEY,
                     Route.VOICE_PICKER,
                     Route.ACCESSIBILITY_EXPLAINER,
@@ -214,7 +218,15 @@ class MainActivity : ComponentActivity() {
                                 onAddNote = { note -> controller.prefs.addTrainingNote(note) },
                                 onRemoveNote = { idx -> controller.prefs.removeTrainingNoteAt(idx) },
                                 onClearAll = { controller.prefs.clearTrainingNotes() },
-                                onBack = { route = Route.SETTINGS }
+                                onBack = { route = Route.SETTINGS },
+                                onOpenMemoryVault = { route = Route.MEMORY_VAULT }
+                            )
+
+                            Route.MEMORY_VAULT -> MemoryVaultScreen(
+                                prefs = controller.prefs,
+                                incognitoPaused = memoryIncognito,
+                                onToggleIncognito = { paused -> controller.prefs.setMemoryIncognito(paused) },
+                                onBack = { route = Route.TRAINING }
                             )
                         }
                     }

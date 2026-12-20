@@ -168,7 +168,8 @@ AUTONOMOUS END-TO-END EXECUTION (NO STEP-BY-STEP NEEDED)
         savedRoutines: Map<String, String> = emptyMap(),
         busyCallActive: Boolean = false,
         busyCallNote: String = "",
-        silentUserCallActive: Boolean = false
+        silentUserCallActive: Boolean = false,
+        memoryVaultBlock: String = ""
     ): String {
         val dateTime = SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", Locale.US).format(Date())
         val safeUserName = userName.trim().ifBlank { "(not set)" }
@@ -208,11 +209,26 @@ The user (${safeUserName}) is currently talking to someone else on an active pho
         } else {
             ""
         }
+        val vaultSection = if (memoryVaultBlock.isBlank()) {
+            ""
+        } else {
+            """
+
+$memoryVaultBlock
+
+VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
+- DO: Use memory_remember / remember_training when the user says "mone rekho" / "remember this", memory_recall for "ki mone rekhecho?", and memory_forget for "bhule jao <x>" or "shob bhule jao" (confirm once before wiping all).
+- DO: Use memory when relevant, NEVER invent or fabricate memories, and tell the user briefly when you save or use something personal. If nothing is stored for a question, say "আমার মনে নেই" / "I don't remember".
+- DO: For sending any file to a person, call transfer_file(recipient, filename, target_app, user_confirmed) first so contacts/aliases, file existence/size, and read-back confirmation are checked; after sending on screen, call verify_file_delivery(recipient, filename, target_app) before reporting success.
+- DO: When an app screen shows an unexpected popup, spinner, hidden target, or wrong screen, call diagnose_and_recover(expected_package, target_label). For undo requests ("undo" / "ager jaygay jao"), call undo_last_action() — never claim undo for already-sent messages.
+- DON'T: Never guess between two similar contacts or two similar files — read back the options and ask the user to choose. Never auto-solve logins, OTPs, CAPTCHAs, biometrics, payments, or unrequested permissions — escalate to the user immediately.
+""".trimEnd()
+        }
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)
             .replace("{{USER_NAME}}", safeUserName)
             .replace("{{LANGUAGE}}", safeLang)
             .replace("{{TRAINING_NOTES}}", notesBlock)
-            .replace("{{SAVED_ROUTINES}}", routinesBlock) + busyCallBlock
+            .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
