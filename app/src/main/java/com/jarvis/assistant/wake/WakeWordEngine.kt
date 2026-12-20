@@ -3,13 +3,17 @@ package com.jarvis.assistant.wake
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.SystemClock
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.service.JarvisAccessibilityService
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,12 +27,17 @@ class WakeWordEngine(
     private val prefs: JarvisPreferences
 ) {
 
+    private val appContext = context.applicationContext
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
     private val running = AtomicBoolean(false)
     private val lock = Any()
     private val speakerVerifier = SpeakerVerifier()
     private val ringBuffer = SpeakerVerifier.PcmRingBuffer(SAMPLE_RATE * 2 * 2) // 2 seconds
 
     private var recordThread: Thread? = null
+    @Volatile
     private var audioRecord: AudioRecord? = null
     private var recognizer: Recognizer? = null
     private var noiseSuppressor: NoiseSuppressor? = null
@@ -67,6 +76,7 @@ class WakeWordEngine(
 
             val record = openAndStartRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize)
                 ?: openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
 
             if (record == null) {
                 runCatching { rec.close() }
@@ -82,12 +92,49 @@ class WakeWordEngine(
             val thread = Thread({
                 ringBuffer.clear()
                 val buffer = ByteArray(READ_BYTES)
+                var activeRecord: AudioRecord = record
+                var consecutiveErrors = 0
+                var consecutiveZeros = 0
+                var lastReopenMs = 0L
+
                 while (running.get()) {
-                    val read = record.read(buffer, 0, buffer.size)
+                    val read = activeRecord.read(buffer, 0, buffer.size)
                     if (read <= 0) {
+                        if (read < 0) {
+                            consecutiveErrors++
+                            val now = SystemClock.elapsedRealtime()
+                            if (consecutiveErrors >= 10 && now - lastReopenMs >= 2_500L) {
+                                consecutiveErrors = 0
+                                lastReopenMs = now
+                                reopenWakeRecord(activeRecord, bufferSize)?.let { revived ->
+                                    activeRecord = revived
+                                }
+                            }
+                        }
                         if (running.get()) Thread.sleep(10)
                         continue
                     }
+                    consecutiveErrors = 0
+
+                    // If WhatsApp/Messenger starts or switches a VoIP call and silences the old stream,
+                    // re-attach AudioRecord with AccessibilityService concurrent capture privileges.
+                    val silenced = isAllDigitalZero(buffer, read) ||
+                        isRecordSilencedByFramework(activeRecord.audioSessionId)
+                    if (silenced) {
+                        consecutiveZeros++
+                        val now = SystemClock.elapsedRealtime()
+                        if (consecutiveZeros >= 15 && now - lastReopenMs >= 2_500L) {
+                            consecutiveZeros = 0
+                            lastReopenMs = now
+                            reopenWakeRecord(activeRecord, bufferSize)?.let { revived ->
+                                activeRecord = revived
+                                continue
+                            }
+                        }
+                    } else {
+                        consecutiveZeros = 0
+                    }
+
                     ringBuffer.append(buffer, read)
                     // Ignore partialResult completely; only fire on finalized exact matches.
                     if (rec.acceptWaveForm(buffer, read)) {
@@ -145,6 +192,28 @@ class WakeWordEngine(
     @SuppressLint("MissingPermission")
     private fun openAndStartRecord(source: Int, bufferSize: Int): AudioRecord? {
         val candidate = runCatching {
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            val builder = AudioRecord.Builder()
+                .setAudioSource(source)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSize)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { builder.setPrivacySensitive(false) }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val captureCtx: Context = JarvisAccessibilityService.instance ?: appContext
+                runCatching {
+                    AudioRecord.Builder::class.java
+                        .getMethod("setContext", Context::class.java)
+                        .invoke(builder, captureCtx)
+                }
+            }
+            builder.build()
+        }.recoverCatching {
             AudioRecord(
                 source,
                 SAMPLE_RATE,
@@ -172,8 +241,52 @@ class WakeWordEngine(
         return candidate
     }
 
+    private fun reopenWakeRecord(oldRecord: AudioRecord, bufferSize: Int): AudioRecord? {
+        if (!running.get()) return null
+        val revived = openAndStartRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize)
+            ?: openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+            ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
+            ?: return null
+        synchronized(lock) {
+            if (!running.get()) {
+                runCatching { revived.stop() }
+                runCatching { revived.release() }
+                return null
+            }
+            runCatching { oldRecord.stop() }
+            runCatching { oldRecord.release() }
+            audioRecord = revived
+            enableNoiseCancellation(revived.audioSessionId)
+        }
+        return revived
+    }
+
+    private fun isRecordSilencedByFramework(sessionId: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            audioManager.activeRecordingConfigurations
+                .firstOrNull { it.clientAudioSessionId == sessionId }
+                ?.isClientSilenced == true
+        }.getOrDefault(false)
+    }
+
+    private fun isAllDigitalZero(pcm: ByteArray, length: Int): Boolean {
+        var i = 0
+        while (i < length) {
+            if (pcm[i].toInt() != 0) return false
+            i++
+        }
+        return true
+    }
+
     private fun enableNoiseCancellation(sessionId: Int) {
-        if (AcousticEchoCanceler.isAvailable()) {
+        runCatching { echoCanceler?.release() }
+        echoCanceler = null
+        runCatching { noiseSuppressor?.release() }
+        noiseSuppressor = null
+        val inCall = audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
+            audioManager.mode == AudioManager.MODE_IN_CALL
+        if (!inCall && AcousticEchoCanceler.isAvailable()) {
             runCatching {
                 echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
             }

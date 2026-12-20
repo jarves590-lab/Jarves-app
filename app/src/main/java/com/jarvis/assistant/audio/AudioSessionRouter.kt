@@ -5,10 +5,12 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Build
 
 /**
- * Configures communication audio mode, transient audio focus, and speakerphone routing for AEC.
+ * Configures communication audio mode, transient audio focus, and speakerphone routing for AEC,
+ * while cooperatively preserving active WhatsApp/Messenger/SIM calls without stealing audio focus.
  */
 class AudioSessionRouter(context: Context) {
 
@@ -19,6 +21,37 @@ class AudioSessionRouter(context: Context) {
     private var previousMode: Int = AudioManager.MODE_NORMAL
     private var acquired = false
     private var busyCallMode = false
+    @Volatile
+    private var ownsCommunicationMode = false
+    @Volatile
+    private var preservingExternalCall = false
+
+    fun isPreservingExternalCall(): Boolean = preservingExternalCall
+
+    /**
+     * Returns true if another app (WhatsApp, Messenger, Telegram, IMO, SIM dialer, etc.)
+     * currently owns a voice/VoIP call stream.
+     */
+    fun isExternalCallActive(ownRecordSessionId: Int = -1): Boolean {
+        if (preservingExternalCall) return true
+        val mode = audioManager.mode
+        if (!ownsCommunicationMode && (
+                mode == AudioManager.MODE_IN_COMMUNICATION ||
+                    mode == AudioManager.MODE_IN_CALL
+                )
+        ) {
+            return true
+        }
+        val activeConfigs = runCatching { audioManager.activeRecordingConfigurations }.getOrNull()
+        if (activeConfigs != null && activeConfigs.any { cfg ->
+                cfg.clientAudioSessionId != ownRecordSessionId &&
+                    cfg.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            }
+        ) {
+            return true
+        }
+        return false
+    }
 
     fun acquire(isBusyCall: Boolean = false) {
         if (acquired) return
@@ -26,12 +59,24 @@ class AudioSessionRouter(context: Context) {
         busyCallMode = isBusyCall
 
         if (isBusyCall) {
-            // During an active SIM/VoIP call, do NOT steal audio focus or overwrite
+            // During an auto-answered Busy Call, do NOT steal audio focus or overwrite
             // MODE_IN_CALL — just keep speakerphone routed so both sides can hear clearly.
+            ownsCommunicationMode = false
+            preservingExternalCall = true
             routeSpeakerIfNoHeadset()
             return
         }
 
+        if (isExternalCallActive()) {
+            // User is actively on a WhatsApp, Messenger, Telegram, or SIM call!
+            // Do NOT request audio focus or alter speaker/headset/communication mode so
+            // both the ongoing VoIP call and Jarvis can share the microphone simultaneously.
+            ownsCommunicationMode = false
+            preservingExternalCall = true
+            return
+        }
+
+        preservingExternalCall = false
         previousMode = audioManager.mode
 
         val attrs = AudioAttributes.Builder()
@@ -47,6 +92,7 @@ class AudioSessionRouter(context: Context) {
         audioManager.requestAudioFocus(request)
 
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        ownsCommunicationMode = true
         routeSpeakerIfNoHeadset()
     }
 
@@ -73,7 +119,18 @@ class AudioSessionRouter(context: Context) {
         if (!acquired) return
         acquired = false
         val wasBusyCall = busyCallMode
+        val wasPreservingExternal = preservingExternalCall
+        val ownedCommMode = ownsCommunicationMode
         busyCallMode = false
+        preservingExternalCall = false
+        ownsCommunicationMode = false
+
+        // If the user is still in their own WhatsApp/Messenger/SIM call, leave audio mode
+        // and speaker/earpiece/Bluetooth routing completely untouched.
+        if (wasPreservingExternal && !wasBusyCall) {
+            focusRequest = null
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { audioManager.clearCommunicationDevice() }
@@ -82,7 +139,7 @@ class AudioSessionRouter(context: Context) {
             runCatching { audioManager.isSpeakerphoneOn = false }
         }
 
-        if (!wasBusyCall) {
+        if (!wasBusyCall && ownedCommMode) {
             runCatching { audioManager.mode = previousMode }
         }
         focusRequest?.let { req ->

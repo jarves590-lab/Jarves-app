@@ -60,12 +60,30 @@ class PcmPlayer(
         // Large smooth streaming buffer (~600 ms) avoids underruns/choppiness over mobile/Wi-Fi jitter.
         val smoothBufferSize = maxOf(minBuf * 4, SAMPLE_RATE * 2 * 600 / 1000)
 
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(attrs)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(smoothBufferSize)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val primaryTrack = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(smoothBufferSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull()
+
+        val audioTrack = if (primaryTrack != null && primaryTrack.state == AudioTrack.STATE_INITIALIZED) {
+            primaryTrack
+        } else {
+            runCatching { primaryTrack?.release() }
+            val fallbackAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            AudioTrack.Builder()
+                .setAudioAttributes(fallbackAttrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(smoothBufferSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }
 
         audioTrack.play()
         track = audioTrack

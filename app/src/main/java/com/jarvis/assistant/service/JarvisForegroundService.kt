@@ -24,6 +24,7 @@ import com.jarvis.assistant.R
 class JarvisForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var foregroundStarted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -59,21 +60,27 @@ class JarvisForegroundService : Service() {
         }
 
         val notification = buildNotification(taskRunning = false)
-        val started = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+        if (!foregroundStarted) {
+            val started = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                stopSelf()
+                return START_NOT_STICKY
             }
-            true
-        }.getOrDefault(false)
-        if (!started) {
-            stopSelf()
-            return START_NOT_STICKY
+            foregroundStarted = true
+            isRunningInForeground = true
+        } else {
+            updateNotification(taskRunning = false)
         }
 
         JarvisController.getInstance(this).ensureWakeListeningIfStandby()
@@ -82,6 +89,8 @@ class JarvisForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        foregroundStarted = false
+        isRunningInForeground = false
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -150,6 +159,10 @@ class JarvisForegroundService : Service() {
     }
 
     companion object {
+        @Volatile
+        var isRunningInForeground: Boolean = false
+            private set
+
         private const val CHANNEL_ID = "jarvis_wake_channel"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_STOP_TASK = "com.jarvis.assistant.ACTION_STOP_TASK"

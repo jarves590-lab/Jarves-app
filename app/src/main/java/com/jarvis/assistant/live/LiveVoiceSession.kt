@@ -40,7 +40,7 @@ class LiveVoiceSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val audioRouter = AudioSessionRouter(context)
-    private val micRecorder = MicRecorder()
+    private val micRecorder = MicRecorder(context)
     private val pcmPlayer = PcmPlayer(
         onLevel = { level ->
             if (currentState == OrbState.SPEAKING) {
@@ -163,7 +163,7 @@ class LiveVoiceSession(
         startHealthWatchdog()
 
         val micStarted = micRecorder.start(
-            preferPlainMic = isBusyCallMode,
+            preferPlainMic = isBusyCallMode || audioRouter.isPreservingExternalCall(),
             onChunk = { pcm ->
                 if (!active.get()) return@start
                 if (setupCompleted) {

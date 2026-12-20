@@ -1,20 +1,29 @@
 package com.jarvis.assistant.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import com.jarvis.assistant.service.JarvisAccessibilityService
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
- * Captures 16 kHz mono 16-bit PCM audio in 20 ms chunks (640 bytes) with AEC and NS.
+ * Captures 16 kHz mono 16-bit PCM audio in 20 ms chunks (640 bytes) with AEC/NS and
+ * Android 10+ concurrent VoIP call mic sharing (WhatsApp, Messenger, Telegram, SIM).
  */
-class MicRecorder {
+class MicRecorder(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val running = AtomicBoolean(false)
     private var recordThread: Thread? = null
@@ -43,16 +52,30 @@ class MicRecorder {
         }
         val bufferSize = maxOf(minBuf, CHUNK_BYTES * 4)
 
-        val firstSource = if (preferPlainMic) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
-        val secondSource = if (preferPlainMic) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
-        var record = openAndStartRecord(firstSource, bufferSize)
-        if (record == null) {
-            Thread.sleep(150L)
-            record = openAndStartRecord(secondSource, bufferSize)
+        val sharedCallMode = preferPlainMic || isExternalVoipActive(-1)
+        val sourceOrder = if (sharedCallMode) {
+            // During an active WhatsApp/Messenger/SIM call, VOICE_RECOGNITION attributed to
+            // JarvisAccessibilityService is permitted by Android AudioPolicy to share the mic concurrently!
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
         }
-        if (record == null) {
-            Thread.sleep(200L)
-            record = openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
+
+        var record: AudioRecord? = null
+        for ((idx, src) in sourceOrder.withIndex()) {
+            if (idx > 0) Thread.sleep(120L)
+            record = openAndStartRecord(src, bufferSize)
+            if (record != null) break
         }
 
         val startedRecord: AudioRecord = record ?: run {
@@ -61,7 +84,7 @@ class MicRecorder {
         }
 
         audioRecord = startedRecord
-        enableAudioEffects(startedRecord.audioSessionId)
+        enableAudioEffects(startedRecord.audioSessionId, skipHardwareAec = sharedCallMode)
         running.set(true)
 
         val startedAtMs = SystemClock.elapsedRealtime()
@@ -76,8 +99,10 @@ class MicRecorder {
             var consecutiveZeroChunks = 0
             var consecutiveErrorReads = 0
             var activeRecord: AudioRecord = startedRecord
-            var switchedToMicFallback = false
             var reopenAttempts = 0
+            var silenceReopenAttempts = 0
+            var lastSilenceReopenMs = 0L
+            var chunkCounter = 0
 
             while (running.get()) {
                 val read = readFullChunk(activeRecord, buffer)
@@ -85,11 +110,12 @@ class MicRecorder {
                     if (read < 0) {
                         consecutiveErrorReads++
                         // Auto-recover if Android audio server killed/revoked the AudioRecord mid-session.
-                        if (consecutiveErrorReads >= 10 && reopenAttempts < 5) {
+                        if (consecutiveErrorReads >= 10 && reopenAttempts < 8) {
                             reopenAttempts++
                             consecutiveErrorReads = 0
                             Thread.sleep(120L)
-                            val revived = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                            val revived = openAndStartRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize)
+                                ?: openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
                                 ?: openAndStartRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
                                 ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
                             if (revived != null) {
@@ -97,7 +123,8 @@ class MicRecorder {
                                 runCatching { activeRecord.release() }
                                 activeRecord = revived
                                 audioRecord = revived
-                                enableAudioEffects(revived.audioSessionId)
+                                val inCallNow = preferPlainMic || isExternalVoipActive(revived.audioSessionId)
+                                enableAudioEffects(revived.audioSessionId, skipHardwareAec = inCallNow)
                                 hpPrevX = 0f
                                 hpPrevY = 0f
                                 continue
@@ -110,39 +137,53 @@ class MicRecorder {
                     continue
                 }
                 consecutiveErrorReads = 0
+                chunkCounter++
 
-                // Auto-recover if Android HAL returns pure digital zeros (silenced/muted mic).
-                // Reset recovery state whenever real signal resumes so repeated mute/unmute cycles recover every time.
-                if (isAllDigitalZero(buffer, read)) {
+                val nowCheck = SystemClock.elapsedRealtime()
+                val frameworkSilenced = (chunkCounter % 25 == 0) &&
+                    isRecordSilencedByFramework(activeRecord.audioSessionId)
+
+                // Auto-recover if Android HAL/AudioPolicy silences the stream (e.g. WhatsApp or Messenger
+                // call starts/switches audio devices mid-session) by re-attaching with concurrent capture settings.
+                if (isAllDigitalZero(buffer, read) || frameworkSilenced) {
                     consecutiveZeroChunks++
                     if (consecutiveZeroChunks == 15) {
-                        android.util.Log.i("JarvisVoice", "MUTE: digital zero audio detected from HAL")
+                        android.util.Log.i("JarvisVoice", "MUTE: digital zero / framework-silenced audio detected")
                     }
-                    if (consecutiveZeroChunks >= 120 && !switchedToMicFallback) {
-                        switchedToMicFallback = true
+                    val shouldReopen = (frameworkSilenced || consecutiveZeroChunks >= 30) &&
+                        silenceReopenAttempts < 12 &&
+                        nowCheck - lastSilenceReopenMs >= 1_800L
+                    if (shouldReopen) {
+                        silenceReopenAttempts++
+                        lastSilenceReopenMs = nowCheck
                         consecutiveZeroChunks = 0
-                        val fallback = openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
+                        val fallback = openAndStartRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize)
+                            ?: openAndStartRecord(MediaRecorder.AudioSource.MIC, bufferSize)
                             ?: openAndStartRecord(MediaRecorder.AudioSource.DEFAULT, bufferSize)
                         if (fallback != null) {
                             runCatching { activeRecord.stop() }
                             runCatching { activeRecord.release() }
                             activeRecord = fallback
                             audioRecord = fallback
-                            enableAudioEffects(fallback.audioSessionId)
+                            val inCallNow = preferPlainMic || isExternalVoipActive(fallback.audioSessionId)
+                            enableAudioEffects(fallback.audioSessionId, skipHardwareAec = inCallNow)
                             hpPrevX = 0f
                             hpPrevY = 0f
                             noiseFloor = 0.008f
-                            android.util.Log.i("JarvisVoice", "RECONNECT: reopened AudioRecord on MIC fallback")
+                            android.util.Log.i(
+                                "JarvisVoice",
+                                "RECONNECT: reopened AudioRecord for concurrent VoIP/call sharing (attempt $silenceReopenAttempts)"
+                            )
                             continue
                         }
                     }
                 } else {
                     if (consecutiveZeroChunks >= 15) {
-                        android.util.Log.i("JarvisVoice", "UNMUTE: audio signal resumed after zero-byte silence")
+                        android.util.Log.i("JarvisVoice", "UNMUTE: audio signal resumed after silence")
                         noiseFloor = 0.008f
                     }
                     consecutiveZeroChunks = 0
-                    switchedToMicFallback = false
+                    silenceReopenAttempts = 0
                 }
 
                 // 1) High-pass filter strips low-frequency fan, AC, wind, and traffic rumble.
@@ -197,6 +238,31 @@ class MicRecorder {
     @SuppressLint("MissingPermission")
     private fun openAndStartRecord(source: Int, bufferSize: Int): AudioRecord? {
         val candidate = runCatching {
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            val builder = AudioRecord.Builder()
+                .setAudioSource(source)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSize)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Allow concurrent mic sharing with WhatsApp/Messenger VoIP calls without silencing them.
+                runCatching { builder.setPrivacySensitive(false) }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Attribute capture to JarvisAccessibilityService when active so Android grants
+                // top-priority AccessibilityService concurrent mic sharing during VoIP calls.
+                val captureCtx: Context = JarvisAccessibilityService.instance ?: appContext
+                runCatching {
+                    AudioRecord.Builder::class.java
+                        .getMethod("setContext", Context::class.java)
+                        .invoke(builder, captureCtx)
+                }
+            }
+            builder.build()
+        }.recoverCatching {
             AudioRecord(
                 source,
                 SAMPLE_RATE,
@@ -224,13 +290,31 @@ class MicRecorder {
         return candidate
     }
 
-    private fun enableAudioEffects(sessionId: Int) {
+    private fun isExternalVoipActive(ownSessionId: Int): Boolean {
+        val active = runCatching { audioManager.activeRecordingConfigurations }.getOrNull() ?: return false
+        return active.any { cfg ->
+            cfg.clientAudioSessionId != ownSessionId &&
+                cfg.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        }
+    }
+
+    private fun isRecordSilencedByFramework(sessionId: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            audioManager.activeRecordingConfigurations
+                .firstOrNull { it.clientAudioSessionId == sessionId }
+                ?.isClientSilenced == true
+        }.getOrDefault(false)
+    }
+
+    private fun enableAudioEffects(sessionId: Int, skipHardwareAec: Boolean = false) {
         // Release any previous native effect handles first to prevent leaks on AudioRecord recovery.
         runCatching { aec?.release() }
         aec = null
         runCatching { ns?.release() }
         ns = null
-        if (AcousticEchoCanceler.isAvailable()) {
+        // Skip attaching a second hardware AEC when WhatsApp/Messenger already owns the HAL call AEC.
+        if (!skipHardwareAec && AcousticEchoCanceler.isAvailable()) {
             runCatching {
                 aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
             }

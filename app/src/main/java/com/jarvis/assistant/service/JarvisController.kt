@@ -81,11 +81,13 @@ class JarvisController private constructor(context: Context) {
     fun syncWakeWordServiceState() {
         val shouldRun = prefs.isWakeWordEnabled() && hasRecordAudioPermission()
         if (shouldRun) {
-            runCatching {
-                val intent = Intent(appContext, JarvisForegroundService::class.java)
-                ContextCompat.startForegroundService(appContext, intent)
-            }.onFailure {
-                showTransientError("allow background mic in settings")
+            if (!JarvisForegroundService.isRunningInForeground) {
+                runCatching {
+                    val intent = Intent(appContext, JarvisForegroundService::class.java)
+                    ContextCompat.startForegroundService(appContext, intent)
+                }.onFailure {
+                    showTransientError("allow background mic in settings")
+                }
             }
             ensureWakeListeningIfStandby()
         } else {
@@ -295,7 +297,7 @@ class JarvisController private constructor(context: Context) {
         if (activeSession != null) return
         // Ensure the microphone foreground service + wake lock stay active for the entire
         // live conversation so Android never revokes mic access when switching apps.
-        if (hasRecordAudioPermission()) {
+        if (hasRecordAudioPermission() && !JarvisForegroundService.isRunningInForeground) {
             runCatching {
                 val intent = Intent(appContext, JarvisForegroundService::class.java)
                 ContextCompat.startForegroundService(appContext, intent)
