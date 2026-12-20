@@ -29,6 +29,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -263,7 +264,15 @@ class DirectTools(private val context: Context) {
             return fail("permission_denied", "Contacts or call permission was denied.")
         }
 
-        val resolvedNumber = resolveContactPhone(query) ?: query.takeIf {
+        val contactMatches = resolveContactCandidates(query)
+        if (contactMatches.size > 1 && !userConfirmed) {
+            val choices = contactMatches.take(4).joinToString(", ") { "${it.first} (${it.second.takeLast(4)})" }
+            return fail(
+                "ambiguous_contact",
+                "Multiple contacts match '$query': $choices. Ask the user which one to call."
+            )
+        }
+        val resolvedNumber = contactMatches.firstOrNull()?.second ?: query.takeIf {
             it.any(Char::isDigit)
         } ?: return fail("contact_not_found", "No contact found matching '$query'.")
 
@@ -510,6 +519,26 @@ class DirectTools(private val context: Context) {
                 ?.filter { it.isFile && (q.isEmpty() || it.name.lowercase().contains(q)) }
                 ?.maxByOrNull { it.lastModified() }
             if (file != null) {
+                val uri = runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }.getOrNull()
+                if (uri != null) {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (!targetPkg.isNullOrBlank()) setPackage(targetPkg)
+                    }
+                    val chooser = if (targetPkg.isNullOrBlank()) {
+                        Intent.createChooser(sendIntent, "Share ${file.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    } else {
+                        sendIntent
+                    }
+                    return runCatching {
+                        context.startActivity(chooser)
+                        ok("Opened share sheet for ${file.name}.", mapOf("filename" to file.name))
+                    }.getOrElse { e -> fail("share_failed", e.message ?: "Could not share file.") }
+                }
                 return ok("Found ${file.name} at ${file.absolutePath}.")
             }
         }
@@ -796,27 +825,45 @@ class DirectTools(private val context: Context) {
         }
     }
 
-    private fun resolveContactPhone(query: String): String? {
-        return runCatching {
+    fun queryAllContacts(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        runCatching {
             val cursor = context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER
                 ),
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$query%"),
+                null,
+                null,
                 null
-            ) ?: return null
-
+            ) ?: return emptyList()
             cursor.use { c ->
                 while (c.moveToNext()) {
-                    val number = c.getString(1)?.trim()
-                    if (!number.isNullOrBlank()) return number
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val num = c.getString(1)?.trim().orEmpty()
+                    if (name.isNotEmpty() && num.isNotEmpty()) {
+                        out.add(name to num)
+                    }
                 }
             }
-            null
-        }.getOrNull()
+        }
+        return out
+    }
+
+    private fun resolveContactCandidates(query: String): List<Pair<String, String>> {
+        val all = queryAllContacts()
+        if (all.isEmpty()) return emptyList()
+        val exact = all.filter { it.first.equals(query, ignoreCase = true) }
+            .distinctBy { "${it.first.lowercase()}|${it.second.filter(Char::isDigit).takeLast(10)}" }
+        if (exact.isNotEmpty()) return exact
+
+        return all
+            .map { pair -> pair to com.jarvis.assistant.memory.TransliterationNormalizer.nameSimilarity(query, pair.first) }
+            .filter { (pair, sim) -> sim >= 0.80f || pair.first.contains(query, ignoreCase = true) }
+            .sortedByDescending { (_, sim) -> sim }
+            .map { it.first }
+            .distinctBy { "${it.first.lowercase()}|${it.second.filter(Char::isDigit).takeLast(10)}" }
     }
 
     companion object {
