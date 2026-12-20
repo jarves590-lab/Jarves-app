@@ -111,7 +111,7 @@ object MultiLayerElementResolver {
             val primary = cand.text.ifBlank { cand.contentDescription }.trim()
             if (primary.isEmpty()) return@mapNotNull null
             val lowerPrimary = primary.lowercase()
-            val dictHit = equivalents.any { eq -> lowerPrimary == eq || lowerPrimary.startsWith("$eq ") }
+            val dictHit = equivalents.any { eq -> lowerPrimary == eq }
             val sim = if (dictHit) 0.93f else TransliterationNormalizer.nameSimilarity(cleanLabel, primary)
             if (sim >= 0.85f) cand to sim else null
         }.sortedByDescending { it.second }

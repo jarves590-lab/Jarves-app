@@ -138,12 +138,12 @@ object TransliterationNormalizer {
         val tokA = canonicalTokens(a, dropStopWords = false)
         val tokB = canonicalTokens(b, dropStopWords = false)
         val overlap = if (tokA.isNotEmpty() && tokB.isNotEmpty()) {
-            tokA.intersect(tokB).size.toFloat() / minOf(tokA.size, tokB.size).coerceAtLeast(1)
+            tokA.intersect(tokB).size.toFloat() / maxOf(tokA.size, tokB.size).coerceAtLeast(1)
         } else {
             0f
         }
         val editSim = 1f - (levenshtein(skelA, skelB).toFloat() / maxOf(skelA.length, skelB.length).coerceAtLeast(1))
-        return maxOf(editSim, overlap * 0.88f).coerceIn(0f, 1f)
+        return maxOf(editSim, overlap * 0.92f).coerceIn(0f, 1f)
     }
 
     /**

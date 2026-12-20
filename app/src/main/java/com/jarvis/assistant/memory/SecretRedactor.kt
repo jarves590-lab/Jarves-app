@@ -109,7 +109,11 @@ object SecretRedactor {
     fun containsLuhnCardNumber(input: String): Boolean {
         val candidates = Regex("""[\d\s-]{13,25}""").findAll(input)
         for (match in candidates) {
+            // Skip E.164 international phone numbers immediately preceded by '+' (e.g. +8801711001100).
+            val startIdx = match.range.first
+            if (startIdx > 0 && input[startIdx - 1] == '+') continue
             val digits = match.value.filter { it.isDigit() }
+            if (digits.startsWith("8801") && digits.length == 13) continue
             if (digits.length in 13..19 && passesLuhn(digits)) {
                 return true
             }
