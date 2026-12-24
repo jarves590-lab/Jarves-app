@@ -20,7 +20,6 @@ import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -651,10 +650,10 @@ class ToolDispatcher(
         })
         val startUrl = "https://generativelanguage.googleapis.com/v1beta/models/veo-3.0-generate-001:generateVideos?key=$apiKey"
         val startResp = runCatching {
-            val req = okhttp3.Request.Builder().url(startUrl)
+            val req = Request.Builder().url(startUrl)
                 .post(startJson.toRequestBody("application/json".toMediaType()))
                 .build()
-            val client = okhttp3.OkHttpClient()
+            val client = OkHttpClient()
             client.newCall(req).execute().use { it.body?.string() }
         }.getOrNull()
 
@@ -675,12 +674,12 @@ class ToolDispatcher(
 
         // Step 2: Poll the operation until the video is ready, then download.
         val pollUrl = "https://generativelanguage.googleapis.com/v1beta/$opName?key=$apiKey"
-        val pollClient = okhttp3.OkHttpClient()
+        val pollClient = OkHttpClient()
         var videoBase64: String? = null
         val deadline = System.currentTimeMillis() + 180_000L // 3 min max wait
         while (System.currentTimeMillis() < deadline) {
             val pollResp = runCatching {
-                pollClient.newCall(okhttp3.Request.Builder().url(pollUrl).build()).execute().use { it.body?.string() }
+                pollClient.newCall(Request.Builder().url(pollUrl).build()).execute().use { it.body?.string() }
             }.getOrNull()
             if (pollResp == null) {
                 Thread.sleep(2000L)
