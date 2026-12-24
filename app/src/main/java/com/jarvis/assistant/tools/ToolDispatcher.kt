@@ -58,6 +58,12 @@ class ToolDispatcher(
     private var lastActionSignature = ""
     private var lastActionAtMs = 0L
     private var repeatCount = 0
+    @Volatile
+    private var pinnedTargetPackages: Set<String> = emptySet()
+    @Volatile
+    private var pinnedTargetAppLabel: String = ""
+    @Volatile
+    private var pinnedUpdatedAtMs: Long = 0L
 
     private val auditLog = ArrayDeque<AuditEntry>(MAX_AUDIT_ENTRIES)
 
@@ -67,6 +73,9 @@ class ToolDispatcher(
         lastActionSignature = ""
         lastActionAtMs = 0L
         repeatCount = 0
+        pinnedTargetPackages = emptySet()
+        pinnedTargetAppLabel = ""
+        pinnedUpdatedAtMs = 0L
         recoveryEngine.reset()
         runCatching { agentSystems.resetForNewTask() }
     }
@@ -357,13 +366,27 @@ class ToolDispatcher(
             "system_action" -> handleSystemAction(args.str("action"))
             "daily_briefing" -> handleDailyBriefing()
             "jarvis_status" -> handleJarvisStatus()
-            "play_on_youtube" -> directTools.playOnYouTube(args.str("query"))
-            "search_web_page" -> directTools.searchWebPage(args.str("query"))
+            "play_on_youtube" -> {
+                val res = directTools.playOnYouTube(args.str("query"))
+                if (res.get("ok")?.asBoolean == true) {
+                    pinTargetApp("YouTube", setOf("com.google.android.youtube"))
+                }
+                res
+            }
+            "search_web_page" -> {
+                val res = directTools.searchWebPage(args.str("query"), args.str("browser_app").ifBlank { null })
+                if (res.get("ok")?.asBoolean == true) {
+                    val pkg = res.get("package")?.asString.orEmpty()
+                    if (pkg.isNotBlank()) pinTargetApp(args.str("browser_app"), setOf(pkg)) else clearPinnedTargetApp()
+                }
+                res
+            }
             "focus_mode" -> directTools.setFocusMode(
                 enabled = args.bool("enabled", false),
                 minutes = if (args.has("minutes") && !args.get("minutes").isJsonNull) args.int("minutes") else null
             )
             "live_camera_vision" -> {
+                clearPinnedTargetApp()
                 directTools.openCamera("back")
                 JsonObject().apply {
                     addProperty("ok", true)
@@ -375,38 +398,84 @@ class ToolDispatcher(
                 rawJson = args.str("workflow_json"),
                 openAfterSave = args.bool("open_after_save", false)
             )
-            "tap" -> screenInspector.tap(
-                number = args.int("number"),
-                label = args.str("label"),
-                mode = args.str("mode", "tap"),
-                userConfirmed = args.bool("user_confirmed", false)
-            )
-            "type_text" -> screenInspector.typeText(
-                number = args.int("number"),
-                label = args.str("label"),
-                text = args.str("text"),
-                submit = args.bool("submit", false),
-                clearFirst = args.bool("clear_first", false)
-            )
-            "scroll" -> screenInspector.scroll(
-                direction = args.str("direction", "down"),
-                amount = args.str("amount", "step")
-            )
+            "tap" -> {
+                checkForegroundTargetAppGuard("tap")?.let { return it }
+                touchPinnedAppLease()
+                screenInspector.tap(
+                    number = args.int("number"),
+                    label = args.str("label"),
+                    mode = args.str("mode", "tap"),
+                    userConfirmed = args.bool("user_confirmed", false)
+                )
+            }
+            "type_text" -> {
+                checkForegroundTargetAppGuard("type_text")?.let { return it }
+                touchPinnedAppLease()
+                screenInspector.typeText(
+                    number = args.int("number"),
+                    label = args.str("label"),
+                    text = args.str("text"),
+                    submit = args.bool("submit", false),
+                    clearFirst = args.bool("clear_first", false)
+                )
+            }
+            "scroll" -> {
+                touchPinnedAppLease()
+                screenInspector.scroll(
+                    direction = args.str("direction", "down"),
+                    amount = args.str("amount", "step")
+                )
+            }
             "press_key" -> screenInspector.pressKey(args.str("key"))
             "wait" -> screenInspector.waitAndInspect(args.long("ms", 800L))
 
-            "open_app" -> directTools.openApp(args.str("app_name"))
-            "open_url" -> directTools.openUrl(args.str("url"))
+            "open_app" -> {
+                val res = directTools.openApp(args.str("app_name"))
+                if (res.get("ok")?.asBoolean == true) {
+                    val label = res.get("app_label")?.asString.orEmpty().ifBlank { args.str("app_name") }
+                    val accepted = res.get("accepted_packages")?.asString.orEmpty()
+                        .split(",")
+                        .map { it.trim().lowercase() }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                    val primaryPkg = res.get("package")?.asString.orEmpty().lowercase()
+                    pinTargetApp(label, if (accepted.isNotEmpty()) accepted else setOfNotNull(primaryPkg.takeIf { it.isNotEmpty() }))
+
+                    // Prime ScreenInspector with the newly opened app's live window so Gemini
+                    // NEVER inspects or taps a stale Home Screen / previous app frame!
+                    if (res.get("verified_in_foreground")?.asBoolean != false &&
+                        JarvisAccessibilityService.instance != null
+                    ) {
+                        val snap = screenInspector.inspect()
+                        if (snap.get("ok")?.asBoolean == true) {
+                            res.addProperty("foreground_app", snap.get("app")?.asString.orEmpty())
+                            res.addProperty("elements", snap.get("elements")?.asString.orEmpty())
+                        }
+                    }
+                }
+                res
+            }
+            "open_url" -> {
+                val res = directTools.openUrl(args.str("url"), args.str("browser_app").ifBlank { null })
+                if (res.get("ok")?.asBoolean == true) {
+                    val pkg = res.get("package")?.asString.orEmpty()
+                    if (pkg.isNotBlank()) pinTargetApp(args.str("browser_app"), setOf(pkg)) else clearPinnedTargetApp()
+                }
+                res
+            }
             "media_control" -> directTools.mediaControl(args.str("action"))
             "set_volume" -> directTools.setVolume(
                 percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent") else null,
                 direction = if (args.has("direction") && !args.get("direction").isJsonNull) args.str("direction") else null
             )
             "set_flashlight" -> directTools.setFlashlight(args.bool("on", false))
-            "device_setting" -> directTools.openDeviceSetting(
-                setting = args.str("setting"),
-                targetState = args.str("state").ifBlank { null }
-            )
+            "device_setting" -> {
+                clearPinnedTargetApp()
+                directTools.openDeviceSetting(
+                    setting = args.str("setting"),
+                    targetState = args.str("state").ifBlank { null }
+                )
+            }
             "set_alarm" -> directTools.setAlarm(
                 hour = args.int("hour", -1),
                 minute = args.int("minute", -1),
@@ -966,17 +1035,31 @@ class ToolDispatcher(
                 fail("needs_confirmation", plan.promptToAskUser)
 
             is FileTransferCoordinator.TransferPlan.ReadyToSend -> {
+                val effectiveAppLabel = if (plan.channel == FileTransferCoordinator.TargetChannel.CUSTOM_APP) {
+                    targetApp.trim()
+                } else {
+                    plan.channel.displayName
+                }
+                val shareTargetKey = if (plan.channel == FileTransferCoordinator.TargetChannel.CUSTOM_APP) {
+                    targetApp.trim()
+                } else {
+                    plan.channel.key
+                }
                 if (saveAlias.isNotBlank()) {
-                    memoryVault.rememberContactAlias(saveAlias, plan.recipient.displayName, plan.channel.displayName)
+                    memoryVault.rememberContactAlias(saveAlias, plan.recipient.displayName, effectiveAppLabel)
                 }
                 val file = plan.files.first()
-                val shareRes = directTools.shareSavedFile(file.displayName, plan.channel.key)
+                val shareRes = directTools.shareSavedFile(file.displayName, shareTargetKey)
                 val launched = shareRes.get("ok")?.asBoolean ?: false
+                if (launched) {
+                    val pkg = shareRes.get("package")?.asString.orEmpty()
+                    if (pkg.isNotBlank()) pinTargetApp(effectiveAppLabel, setOf(pkg))
+                }
                 transferCoordinator.recordTransferAudit(
                     fileName = file.displayName,
                     sizeBytes = file.sizeBytes,
                     recipientName = plan.recipient.displayName,
-                    targetApp = plan.channel.displayName,
+                    targetApp = effectiveAppLabel,
                     outcome = if (launched) "share_staged" else "share_launch_failed",
                     deliveryVerified = false
                 )
@@ -985,10 +1068,10 @@ class ToolDispatcher(
                     addProperty("ok", true)
                     addProperty("recipient", plan.recipient.displayName)
                     addProperty("filename", file.displayName)
-                    addProperty("channel", plan.channel.displayName)
+                    addProperty("channel", effectiveAppLabel)
                     addProperty(
                         "message",
-                        "${plan.readBackSummary} Share intent opened — now select '${plan.recipient.displayName}' on screen, tap Send, and call verify_file_delivery('${plan.recipient.displayName}', '${file.displayName}', '${plan.channel.key}') to confirm delivery."
+                        "${plan.readBackSummary} Share intent opened — now select '${plan.recipient.displayName}' on screen, tap Send, and call verify_file_delivery('${plan.recipient.displayName}', '${file.displayName}', '$shareTargetKey') to confirm delivery."
                     )
                 }
             }
@@ -1230,6 +1313,80 @@ class ToolDispatcher(
             addProperty("voice", matched)
             addProperty("message", "Voice switched to $matched.")
         }
+    }
+
+    private fun pinTargetApp(label: String, acceptedPackages: Set<String>) {
+        pinnedTargetAppLabel = label
+        pinnedTargetPackages = acceptedPackages.map { it.lowercase() }.toSet()
+        pinnedUpdatedAtMs = System.currentTimeMillis()
+    }
+
+    private fun touchPinnedAppLease() {
+        if (pinnedTargetPackages.isNotEmpty()) {
+            pinnedUpdatedAtMs = System.currentTimeMillis()
+        }
+    }
+
+    private fun clearPinnedTargetApp() {
+        pinnedTargetPackages = emptySet()
+        pinnedTargetAppLabel = ""
+        pinnedUpdatedAtMs = 0L
+    }
+
+    /**
+     * Prevents Jarvis from tapping random Home Screen Launcher icons, tapping its own Orb UI,
+     * or acting inside an unrelated app when the user explicitly specified a target app.
+     */
+    private fun checkForegroundTargetAppGuard(toolName: String): JsonObject? {
+        val svc = JarvisAccessibilityService.instance ?: return null
+        val activePkg = runCatching {
+            svc.rootInActiveWindow?.packageName?.toString()?.trim()?.lowercase().orEmpty()
+        }.getOrDefault("")
+        if (activePkg.isEmpty()) return null
+
+        // Expire stale app pin after 15s of inactivity so manual user app switches in later turns work freely.
+        if (pinnedTargetPackages.isNotEmpty() && System.currentTimeMillis() - pinnedUpdatedAtMs > 15_000L) {
+            clearPinnedTargetApp()
+        }
+
+        // 1) NEVER tap or type inside Jarvis's own Orb / Settings screen during phone automation!
+        if (activePkg == appContext.packageName.lowercase()) {
+            val targetHint = if (pinnedTargetAppLabel.isNotBlank()) {
+                "Call open_app('$pinnedTargetAppLabel') and wait for it to open."
+            } else {
+                "Call open_app(app_name) first to enter the requested app."
+            }
+            return fail(
+                "wrong_screen_jarvis",
+                "Blocked $toolName because Jarvis's own screen is currently in front. $targetHint"
+            )
+        }
+
+        // 2) NEVER tap or type on the Home Screen Launcher (every launcher tap opens random apps!).
+        if (AppResolver.isLauncherPackage(activePkg)) {
+            val targetHint = if (pinnedTargetAppLabel.isNotBlank()) {
+                "Call open_app('$pinnedTargetAppLabel') directly instead of tapping Home Screen icons."
+            } else {
+                "NEVER tap Home Screen icons or launcher search bars to open apps — call open_app(app_name) directly."
+            }
+            return fail(
+                "wrong_screen_launcher",
+                "Blocked $toolName on Home Screen Launcher ($activePkg). $targetHint"
+            )
+        }
+
+        // 3) If a specific target app was opened for this command, block stray taps if another unrelated app hijacked focus.
+        val pinned = pinnedTargetPackages
+        if (pinned.isNotEmpty() &&
+            activePkg !in pinned &&
+            !AppResolver.isAllowedTransientSystemPackage(activePkg)
+        ) {
+            return fail(
+                "wrong_app_in_foreground",
+                "Wrong app '$activePkg' is in front, but user requested '$pinnedTargetAppLabel'. Call open_app('$pinnedTargetAppLabel') immediately — do NOT act inside '$activePkg'."
+            )
+        }
+        return null
     }
 
     private fun recordAndReturn(tool: String, result: JsonObject): JsonObject {

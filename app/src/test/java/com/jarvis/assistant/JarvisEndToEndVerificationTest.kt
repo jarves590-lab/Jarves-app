@@ -12,6 +12,8 @@ import com.jarvis.assistant.memory.MemoryLayer
 import com.jarvis.assistant.memory.MemoryVault
 import com.jarvis.assistant.memory.SecretRedactor
 import com.jarvis.assistant.memory.TransliterationNormalizer
+import com.jarvis.assistant.tools.AppResolver
+import com.jarvis.assistant.tools.AppResolver.InstalledApp
 import com.jarvis.assistant.tools.BlockedApps
 import com.jarvis.assistant.transfer.FileTransferCoordinator
 import com.jarvis.assistant.transfer.FileTransferCoordinator.ContactCandidate
@@ -537,6 +539,187 @@ class JarvisEndToEndVerificationTest {
         assertFalse(exportedDiag.contains("AIzaSy"))
         assertFalse(exportedDiag.contains("4532 0151"))
         assertNotNull(AppPlaybooks.findPlaybook("whatsapp"))
+    }
+
+    // =========================================================================
+    // APP ROUTING REGRESSION SUITE: 55+ Bilingual & Trap Cases — 0 Wrong-App Opens
+    // =========================================================================
+
+    @Test
+    fun appResolution_55BilingualAndTrapCases_zeroWrongAppOpens() {
+        val deviceApps = listOf(
+            // Multi-launcher Google Quick Search Box (has BOTH "Google" and "Gemini" icons!)
+            InstalledApp("com.google.android.googlequicksearchbox", "com.google.android.googlequicksearchbox.SearchActivity", "Google"),
+            InstalledApp("com.google.android.apps.bard", "com.google.android.apps.bard.shellapp.BardEntryPointActivity", "Gemini"),
+            // Multi-launcher Contacts/Phone APK (has BOTH "Phone" and "Contacts" in one package!)
+            InstalledApp("com.android.contacts", "com.android.contacts.activities.DialtactsActivity", "Phone"),
+            InstalledApp("com.android.contacts", "com.android.contacts.activities.PeopleActivity", "Contacts"),
+            // Messaging & Social apps + Lite variants + Decoy third-party wrapper traps!
+            InstalledApp("com.whatsapp", "com.whatsapp.Main", "WhatsApp"),
+            InstalledApp("com.whatsapp.w4b", "com.whatsapp.Main", "WhatsApp Business"),
+            InstalledApp("com.random.ware", "com.random.ware.Main", "Status Saver for WhatsApp"),
+            InstalledApp("com.facebook.orca", "com.facebook.orca.auth.StartScreenActivity", "Messenger"),
+            InstalledApp("com.facebook.mlite", "com.facebook.mlite.coreui.view.MainActivity", "Lite"),
+            InstalledApp("com.facebook.katana", "com.facebook.katana.LoginActivity", "Facebook"),
+            InstalledApp("com.facebook.lite", "com.facebook.lite.MainActivity", "Lite"),
+            InstalledApp("com.junk.fbvid", "com.junk.fbvid.Main", "Video Downloader for Facebook"),
+            InstalledApp("com.google.android.apps.messaging", "com.google.android.apps.messaging.ui.ConversationListActivity", "Messages"),
+            InstalledApp("org.telegram.messenger", "org.telegram.ui.LaunchActivity", "Telegram"),
+            InstalledApp("com.imo.android.imoim", "com.imo.android.imoim.activities.Home", "imo-International Calls & Chat"),
+            InstalledApp("com.puzzle.simon", "com.puzzle.simon.Main", "Simon"), // Mid-word "imo" decoy trap!
+            InstalledApp("com.learn.mimo", "com.learn.mimo.Main", "Mimo"),    // Mid-word "imo" decoy trap!
+            InstalledApp("com.instagram.android", "com.instagram.mainactivity.MainActivity", "Instagram"),
+            InstalledApp("com.zhiliaoapp.musically", "com.ss.android.ugc.aweme.splash.SplashActivity", "TikTok"),
+            InstalledApp("com.twitter.android", "com.twitter.android.StartActivity", "X"),
+            InstalledApp("com.mxtech.videoplayer.ad", "com.mxtech.videoplayer.ad.ActivityMediaList", "MX Player"), // "x" decoy trap!
+            // YouTube family (must never collapse Studio/Music into YouTube or vice versa)
+            InstalledApp("com.google.android.youtube", "com.google.android.youtube.HomeActivity", "YouTube"),
+            InstalledApp("com.google.android.apps.youtube.creator", "com.google.android.apps.youtube.creator.main.MainActivity", "Studio"),
+            InstalledApp("com.google.android.apps.youtube.music", "com.google.android.apps.youtube.music.activities.MusicActivity", "YT Music"),
+            // Google productivity suite (short 4-5 char labels that previously lost to 6-char "Google"!)
+            InstalledApp("com.google.android.gm", "com.google.android.gm.ConversationListActivityGmail", "Gmail"),
+            InstalledApp("com.google.android.apps.maps", "com.google.android.maps.MapsActivity", "Maps"),
+            InstalledApp("com.google.android.apps.docs", "com.google.android.apps.docs.app.NewMainProxyActivity", "Drive"),
+            InstalledApp("com.google.android.apps.tachyon", "com.google.android.apps.tachyon.MainActivity", "Meet"),
+            InstalledApp("com.google.android.apps.docs.editors.docs", "com.google.android.apps.docs.app.NewMainProxyActivity", "Docs"),
+            InstalledApp("com.google.android.keep", "com.google.android.keep.activities.BrowseActivity", "Keep Notes"),
+            // OEM vs Google utility apps (Gallery vs Photos, File Manager vs My Files vs PDF Files Reader, Browser vs Chrome)
+            InstalledApp("com.miui.gallery", "com.miui.gallery.activity.HomePageActivity", "Gallery"),
+            InstalledApp("com.google.android.apps.photos", "com.google.android.apps.photos.home.HomeActivity", "Photos"),
+            InstalledApp("com.mi.android.globalFileexplorer", "com.android.fileexplorer.FileExplorerTabActivity", "File Manager"),
+            InstalledApp("com.sec.android.app.myfiles", "com.sec.android.app.myfiles.external.ui.MainActivity", "My Files"),
+            InstalledApp("com.random.pdfreader", "com.random.pdfreader.Main", "PDF Files"), // "files" substring decoy!
+            InstalledApp("com.android.chrome", "com.google.android.apps.chrome.Main", "Chrome"),
+            InstalledApp("com.mi.globalbrowser", "com.android.browser.BrowserActivity", "Browser"),
+            InstalledApp("com.android.vending", "com.android.vending.AssetBrowserActivity", "Play Store"),
+            InstalledApp("com.android.camera", "com.android.camera.Camera", "Camera"),
+            InstalledApp("com.android.settings", "com.android.settings.Settings", "Settings"),
+            // Popular AI & Bangladesh local apps
+            InstalledApp("com.openai.chatgpt", "com.openai.chatgpt.MainActivity", "ChatGPT"),
+            InstalledApp("com.pathao.user", "com.pathao.user.MainActivity", "Pathao"),
+            InstalledApp("com.daraz.android", "com.daraz.android.MainActivity", "Daraz"),
+            InstalledApp("com.global.foodpanda.android", "com.global.foodpanda.android.MainActivity", "foodpanda"),
+            InstalledApp("com.portonics.mygp", "com.portonics.mygp.MainActivity", "MyGP"),
+            InstalledApp("com.cnsbd.railsheba", "com.cnsbd.railsheba.MainActivity", "Rail Sheba"),
+            InstalledApp("com.chaldal.poached", "com.chaldal.poached.MainActivity", "Chaldal")
+        )
+
+        val exactExpectations: List<Triple<String, String, String?>> = listOf(
+            // (User/LLM query, expectedPackage, optionalExpectedActivity)
+            Triple("WhatsApp", "com.whatsapp", null),
+            Triple("হোয়াটসঅ্যাপ", "com.whatsapp", null),
+            Triple("হোয়াটসঅ্যাপে", "com.whatsapp", null),
+            Triple("WhatsApp e", "com.whatsapp", null),
+            Triple("What's App", "com.whatsapp", null),
+            Triple("WhatsApp Business", "com.whatsapp.w4b", null),
+            Triple("হোয়াটসঅ্যাপ বিজনেস", "com.whatsapp.w4b", null),
+            Triple("Messenger", "com.facebook.orca", null),
+            Triple("মেসেঞ্জার", "com.facebook.orca", null),
+            Triple("মেসেঞ্জারে", "com.facebook.orca", null),
+            Triple("Messenger te", "com.facebook.orca", null),
+            Triple("Messenger Lite", "com.facebook.mlite", null),
+            Triple("মেসেঞ্জার লাইট", "com.facebook.mlite", null),
+            Triple("Messages", "com.google.android.apps.messaging", null),
+            Triple("মেসেজ", "com.google.android.apps.messaging", null),
+            Triple("এসএমএস", "com.google.android.apps.messaging", null),
+            Triple("Facebook", "com.facebook.katana", null),
+            Triple("ফেসবুকে", "com.facebook.katana", null),
+            Triple("Facebook Lite", "com.facebook.lite", null),
+            Triple("ফেসবুক লাইট", "com.facebook.lite", null),
+            Triple("imo", "com.imo.android.imoim", null),
+            Triple("ইমো", "com.imo.android.imoim", null),
+            Triple("ইমোতে", "com.imo.android.imoim", null),
+            Triple("imo te", "com.imo.android.imoim", null),
+            Triple("Telegram", "org.telegram.messenger", null),
+            Triple("টেলিগ্রামে", "org.telegram.messenger", null),
+            Triple("Instagram", "com.instagram.android", null),
+            Triple("ইনস্টাগ্রাম", "com.instagram.android", null),
+            Triple("TikTok", "com.zhiliaoapp.musically", null),
+            Triple("টিকটকে", "com.zhiliaoapp.musically", null),
+            Triple("Tik Tok app", "com.zhiliaoapp.musically", null),
+            Triple("X", "com.twitter.android", null),
+            Triple("X app", "com.twitter.android", null),
+            Triple("টুইটার", "com.twitter.android", null),
+            Triple("YouTube", "com.google.android.youtube", null),
+            Triple("ইউটিউবে", "com.google.android.youtube", null),
+            Triple("YouTube Studio", "com.google.android.apps.youtube.creator", null),
+            Triple("ইউটিউব স্টুডিও", "com.google.android.apps.youtube.creator", null),
+            Triple("YouTube Music", "com.google.android.apps.youtube.music", null),
+            Triple("Gemini", "com.google.android.apps.bard", null),
+            Triple("জেমিনিতে", "com.google.android.apps.bard", null),
+            Triple("Google Gemini", "com.google.android.apps.bard", null),
+            Triple("Google", "com.google.android.googlequicksearchbox", "com.google.android.googlequicksearchbox.SearchActivity"),
+            Triple("Google Drive", "com.google.android.apps.docs", null),
+            Triple("গুগল ড্রাইভ", "com.google.android.apps.docs", null),
+            Triple("Google Meet", "com.google.android.apps.tachyon", null),
+            Triple("গুগল মিট", "com.google.android.apps.tachyon", null),
+            Triple("Google Docs", "com.google.android.apps.docs.editors.docs", null),
+            Triple("Google Keep", "com.google.android.keep", null),
+            Triple("Google Maps", "com.google.android.apps.maps", null),
+            Triple("com.google.android.apps.maps", "com.google.android.apps.maps", null),
+            Triple("com.google.android.gm", "com.google.android.gm", null),
+            Triple("জিমেইলে", "com.google.android.gm", null),
+            Triple("Gallery", "com.miui.gallery", null),
+            Triple("গ্যালারিতে", "com.miui.gallery", null),
+            Triple("Google Photos", "com.google.android.apps.photos", null),
+            Triple("File Manager", "com.mi.android.globalFileexplorer", null),
+            Triple("ফাইল ম্যানেজার", "com.mi.android.globalFileexplorer", null),
+            Triple("My Files", "com.sec.android.app.myfiles", null),
+            Triple("Chrome e", "com.android.chrome", null),
+            Triple("ক্রোমে", "com.android.chrome", null),
+            Triple("Browser", "com.mi.globalbrowser", null),
+            Triple("Play Store", "com.android.vending", null),
+            Triple("প্লে স্টোর", "com.android.vending", null),
+            Triple("ফোন", "com.android.contacts", "com.android.contacts.activities.DialtactsActivity"),
+            Triple("কন্টাক্টস", "com.android.contacts", "com.android.contacts.activities.PeopleActivity"),
+            Triple("পাঠাও অ্যাপ", "com.pathao.user", null),
+            Triple("দারাজে", "com.daraz.android", null),
+            Triple("ফুডপান্ডা", "com.global.foodpanda.android", null),
+            Triple("মাইজিপি", "com.portonics.mygp", null),
+            Triple("রেল সেবা", "com.cnsbd.railsheba", null),
+            Triple("চালডালে", "com.chaldal.poached", null),
+            Triple("চ্যাটজিপিটি", "com.openai.chatgpt", null)
+        )
+
+        var wrongAppCount = 0
+        for ((query, expectedPkg, expectedAct) in exactExpectations) {
+            val res = AppResolver.resolve(query, deviceApps)
+            if (res !is AppResolver.Resolution.Matched || res.app.packageName != expectedPkg ||
+                (expectedAct != null && res.app.activityName != expectedAct)
+            ) {
+                println("WRONG_APP_MISMATCH query='$query' expected='$expectedPkg/${expectedAct.orEmpty()}' actual='$res'")
+                wrongAppCount++
+            }
+        }
+        assertEquals("Expected 0 wrong-app opens across ${exactExpectations.size} queries", 0, wrongAppCount)
+
+        // Lite-only device trap: main Facebook is NOT installed, only Meta "Lite" + third-party "Video Downloader for Facebook" exist!
+        val liteOnlyDevice = deviceApps.filterNot { it.packageName == "com.facebook.katana" }
+        val fbOnLitePhone = AppResolver.resolve("ফেসবুক", liteOnlyDevice)
+        assertTrue(fbOnLitePhone is AppResolver.Resolution.Matched)
+        assertEquals("com.facebook.lite", (fbOnLitePhone as AppResolver.Resolution.Matched).app.packageName)
+
+        // Uninstalled apps MUST return NotFound — NEVER guess or open another random app!
+        for (missingQuery in listOf("Snapchat", "স্ন্যাপচ্যাট", "Discord", "Spotify", "Zoom")) {
+            val res = AppResolver.resolve(missingQuery, deviceApps)
+            assertTrue("Missing app '$missingQuery' must return NotFound, got $res", res is AppResolver.Resolution.NotFound)
+        }
+
+        // FileTransferCoordinator channel resolution must NEVER hijack Messenger/Telegram/Gmail/Imo to WhatsApp!
+        assertEquals(TargetChannel.MESSENGER, TargetChannel.fromName("মেসেঞ্জারে"))
+        assertEquals(TargetChannel.TELEGRAM, TargetChannel.fromName("টেলিগ্রামে"))
+        assertEquals(TargetChannel.GMAIL, TargetChannel.fromName("জিমেইলে"))
+        assertEquals(TargetChannel.WHATSAPP_BUSINESS, TargetChannel.fromName("হোয়াটসঅ্যাপ বিজনেস"))
+        assertEquals(TargetChannel.CUSTOM_APP, TargetChannel.fromName("ইমোতে"))
+        assertEquals(TargetChannel.CUSTOM_APP, TargetChannel.fromName("imo"))
+
+        // Home Launcher detection guard
+        assertTrue(AppResolver.isLauncherPackage("com.miui.home"))
+        assertTrue(AppResolver.isLauncherPackage("com.sec.android.app.launcher"))
+        assertTrue(AppResolver.isLauncherPackage("com.google.android.apps.nexuslauncher"))
+        assertFalse(AppResolver.isLauncherPackage("com.whatsapp"))
+
+        println("QA_METRIC app_routing_cases=${exactExpectations.size + 12} wrong_app_opens=$wrongAppCount")
     }
 
     private fun synthVoiceLikePcm(fundamentalHz: Double, formantHz: Double, durationMs: Int): ByteArray {

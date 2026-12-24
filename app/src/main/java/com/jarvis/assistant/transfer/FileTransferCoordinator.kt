@@ -46,23 +46,37 @@ class FileTransferCoordinator(
         val maxBytes: Long
     ) {
         WHATSAPP("whatsapp", "WhatsApp", "com.whatsapp", 2_000L * 1024L * 1024L),
+        WHATSAPP_BUSINESS("whatsapp business", "WhatsApp Business", "com.whatsapp.w4b", 2_000L * 1024L * 1024L),
         TELEGRAM("telegram", "Telegram", "org.telegram.messenger", 2_000L * 1024L * 1024L),
         MESSENGER("messenger", "Messenger", "com.facebook.orca", 25L * 1024L * 1024L),
         GMAIL("gmail", "Gmail", "com.google.android.gm", 25L * 1024L * 1024L),
         BLUETOOTH("bluetooth", "Bluetooth / Quick Share", "com.google.android.gms", 4_000L * 1024L * 1024L),
-        SMS_MMS("sms", "SMS / MMS", null, 1L * 1024L * 1024L);
+        SMS_MMS("sms", "SMS / MMS", null, 1L * 1024L * 1024L),
+        CUSTOM_APP("custom", "Specified App", null, 2_000L * 1024L * 1024L);
 
         companion object {
             fun fromName(raw: String): TargetChannel {
-                val n = raw.trim().lowercase(Locale.US)
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) return WHATSAPP
+                val variants = com.jarvis.assistant.tools.AppResolver.buildCleanedQueryVariants(trimmed)
+                val joined = (listOf(trimmed.lowercase(Locale.US)) + variants).joinToString(" | ")
                 return when {
-                    n.contains("whatsapp") || n == "wa" -> WHATSAPP
-                    n.contains("telegram") || n == "tg" -> TELEGRAM
-                    n.contains("messenger") || n == "fb" -> MESSENGER
-                    n.contains("gmail") || n.contains("mail") || n.contains("email") -> GMAIL
-                    n.contains("bluetooth") || n.contains("quick") || n.contains("nearby") -> BLUETOOTH
-                    n.contains("sms") || n.contains("mms") || n.contains("message") -> SMS_MMS
-                    else -> WHATSAPP
+                    variants.any { it == "whatsapp business" || it == "wa business" || it == "wb" } ||
+                        joined.contains("whatsapp business") || joined.contains("বিজনেস") -> WHATSAPP_BUSINESS
+                    variants.any { it == "whatsapp" || it == "wa" } ||
+                        joined.contains("whatsapp") || joined.contains("হোয়াটসঅ্যাপ") || joined.contains("হোয়াটসঅ্যাপ") ||
+                        joined.contains("ওয়াটসঅ্যাপ") || joined.contains("hoyatsayap") -> WHATSAPP
+                    variants.any { it == "telegram" || it == "tg" } ||
+                        joined.contains("telegram") || joined.contains("টেলিগ্রাম") -> TELEGRAM
+                    variants.any { it == "messenger" || it == "messenger lite" } ||
+                        joined.contains("messenger") || joined.contains("মেসেঞ্জার") || joined.contains("ম্যাসেঞ্জার") -> MESSENGER
+                    variants.any { it == "gmail" || it == "email" || it == "mail" } ||
+                        joined.contains("gmail") || joined.contains("email") || joined.contains("জিমেইল") || joined.contains("ইমেইল") -> GMAIL
+                    joined.contains("bluetooth") || joined.contains("quick") || joined.contains("nearby") ||
+                        joined.contains("ব্লুটুথ") -> BLUETOOTH
+                    variants.any { it == "sms" || it == "mms" || it == "messages" } ||
+                        joined.contains("sms") || joined.contains("mms") || joined.contains("এসএমএস") -> SMS_MMS
+                    else -> CUSTOM_APP
                 }
             }
         }
@@ -303,10 +317,11 @@ class FileTransferCoordinator(
         networkAvailable: Boolean = true
     ): TransferPlan {
         val channel = TargetChannel.fromName(targetAppName)
+        val channelLabel = if (channel == TargetChannel.CUSTOM_APP) targetAppName.trim() else channel.displayName
         if (!networkAvailable && channel != TargetChannel.BLUETOOTH && channel != TargetChannel.SMS_MMS) {
             return TransferPlan.BlockedOrDisambiguate(
                 errorCode = "no_network",
-                messageForUser = "Device is offline. Connect to Wi-Fi or mobile data before sending on ${channel.displayName}, or use Bluetooth / Quick Share."
+                messageForUser = "Device is offline. Connect to Wi-Fi or mobile data before sending on $channelLabel, or use Bluetooth / Quick Share."
             )
         }
 
@@ -367,7 +382,7 @@ class FileTransferCoordinator(
         }
 
         val fileSummary = resolvedFiles.joinToString(", ") { it.displayName }
-        val readBack = "Sending $fileSummary to ${recipient.displayName} on ${channel.displayName}. Confirm?"
+        val readBack = "Sending $fileSummary to ${recipient.displayName} on $channelLabel. Confirm?"
 
         // Safety checks requiring mandatory explicit confirmation even after an initial send command:
         val sensitiveFile = resolvedFiles.any { isSensitiveFilename(it.displayName) }
@@ -404,7 +419,7 @@ class FileTransferCoordinator(
             channel = channel,
             recipient = recipient,
             files = resolvedFiles,
-            readBackSummary = "Sending $fileSummary to ${recipient.displayName} on ${channel.displayName}."
+            readBackSummary = "Sending $fileSummary to ${recipient.displayName} on $channelLabel."
         )
     }
 

@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -56,83 +57,171 @@ class DirectTools(private val context: Context) {
             return fail("blocked_app", "Opening banking, payment, wallet, or password apps is blocked.")
         }
 
-        val normalizedQuery = normalizeAppAlias(rawQuery)
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val candidates = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-            .map { ri -> ri to ri.loadLabel(pm)?.toString()?.trim().orEmpty() }
-            .filter { (_, lbl) -> lbl.isNotEmpty() }
+        val installedApps = queryInstalledLauncherApps()
+        val resolution = AppResolver.resolve(rawQuery, installedApps)
 
-        val matchedPair = candidates.firstOrNull { (_, label) ->
-            label.equals(rawQuery, ignoreCase = true) || label.equals(normalizedQuery, ignoreCase = true)
-        } ?: candidates
-            .filter { (_, label) ->
-                label.startsWith("$normalizedQuery ", ignoreCase = true) ||
-                    label.startsWith("$rawQuery ", ignoreCase = true)
+        val matched = when (resolution) {
+            is AppResolver.Resolution.NotFound -> {
+                val hint = if (resolution.suggestions.isNotEmpty()) {
+                    "App '$rawQuery' is not installed. Closest installed apps: ${resolution.suggestions.joinToString(", ")}. Ask the user which app they want — NEVER open a different app on your own."
+                } else {
+                    "App '$rawQuery' is not installed on this phone. Tell the user honestly — NEVER open a different app."
+                }
+                return fail("app_not_found", hint)
             }
-            .minByOrNull { (_, label) -> label.length }
-            ?: candidates
-                .filter { (_, label) ->
-                    label.contains(normalizedQuery, ignoreCase = true) ||
-                        label.contains(rawQuery, ignoreCase = true)
-                }
-                .minByOrNull { (_, label) -> label.length }
-            ?: candidates
-                .filter { (_, label) ->
-                    label.length >= 4 &&
-                        Regex("""\b${Regex.escape(label.lowercase())}\b""").containsMatchIn(rawQuery.lowercase())
-                }
-                .maxByOrNull { (_, label) -> label.length }
-
-        val pkg: String
-        val displayLabel: String
-        if (matchedPair != null) {
-            pkg = matchedPair.first.activityInfo.packageName
-            displayLabel = matchedPair.second
-        } else {
-            val fallbackPkg = KNOWN_APP_PACKAGES[normalizedQuery]
-                ?.firstOrNull { candidatePkg -> pm.getLaunchIntentForPackage(candidatePkg) != null }
-                ?: return fail("app_not_found", "No launcher app matching '$rawQuery'.")
-            pkg = fallbackPkg
-            displayLabel = rawQuery
+            is AppResolver.Resolution.Ambiguous -> {
+                val names = resolution.candidates.joinToString(", ") { it.label }
+                return fail(
+                    "ambiguous_app",
+                    "Multiple installed apps match '$rawQuery': $names. Ask the user which exact app to open."
+                )
+            }
+            is AppResolver.Resolution.Matched -> resolution
         }
 
+        val pkg = matched.app.packageName
+        val displayLabel = matched.app.label
         if (BlockedApps.isBlockedAppOrPackage(pkg, displayLabel)) {
             return fail("blocked_app", "Sensitive financial or credential app is blocked.")
         }
 
-        val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } ?: return fail("launch_failed", "App '$rawQuery' has no launch intent.")
+        val pm = context.packageManager
+        val launch = buildExactLaunchIntent(pm, matched.app)
+            ?: return fail("launch_failed", "App '$displayLabel' ($pkg) has no launchable activity.")
+
+        val svc = com.jarvis.assistant.service.JarvisAccessibilityService.instance
+        val launchContext: Context = svc ?: context
 
         return runCatching {
-            context.startActivity(launch)
-            ok("Opened $displayLabel", mapOf("package" to pkg))
+            launchContext.startActivity(launch)
+            val verifiedInForeground = awaitForegroundPackage(svc, launch, matched.acceptedForegroundPackages)
+            val currentFg = svc?.rootInActiveWindow?.packageName?.toString().orEmpty()
+            val msg = if (svc == null || verifiedInForeground) {
+                "Opened $displayLabel"
+            } else {
+                "Launched $displayLabel ($pkg), waiting for window (currently seeing '$currentFg'). Verify screen before tapping."
+            }
+            ok(
+                msg,
+                mapOf(
+                    "package" to pkg,
+                    "app_label" to displayLabel,
+                    "accepted_packages" to matched.acceptedForegroundPackages.joinToString(","),
+                    "verified_in_foreground" to verifiedInForeground.toString(),
+                    "foreground_package" to currentFg.ifBlank { pkg }
+                )
+            )
         }.getOrElse {
-            fail("launch_failed", it.message ?: "Failed to launch app.")
+            // Fallback to package default launch intent if explicit ComponentName threw SecurityException
+            val fallbackIntent = pm.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            }
+            if (fallbackIntent != null) {
+                runCatching {
+                    launchContext.startActivity(fallbackIntent)
+                    val verified = awaitForegroundPackage(svc, fallbackIntent, matched.acceptedForegroundPackages)
+                    return ok(
+                        "Opened $displayLabel",
+                        mapOf(
+                            "package" to pkg,
+                            "app_label" to displayLabel,
+                            "accepted_packages" to matched.acceptedForegroundPackages.joinToString(","),
+                            "verified_in_foreground" to verified.toString(),
+                            "foreground_package" to (svc?.rootInActiveWindow?.packageName?.toString().orEmpty().ifBlank { pkg })
+                        )
+                    )
+                }
+            }
+            fail("launch_failed", it.message ?: "Failed to launch '$displayLabel'.")
         }
     }
 
-    private fun normalizeAppAlias(raw: String): String {
-        val cleaned = raw.trim().lowercase()
-            .removeSuffix(" app")
-            .trim()
-        return when (cleaned) {
-            "google gemini" -> "gemini"
-            "google chrome", "browser" -> "chrome"
-            "google maps", "map" -> "maps"
-            "google photos", "gallery" -> "photos"
-            "google play", "google play store", "playstore" -> "play store"
-            "file manager", "my files", "downloads" -> "files"
-            "fb" -> "facebook"
-            "ig", "insta" -> "instagram"
-            "yt" -> "youtube"
-            "wa" -> "whatsapp"
-            else -> cleaned
+    fun queryInstalledLauncherApps(): List<AppResolver.InstalledApp> {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val fromLauncher = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName?.trim().orEmpty()
+                val act = ri.activityInfo?.name?.trim().orEmpty()
+                val lbl = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+                if (pkg.isNotEmpty() && lbl.isNotEmpty()) {
+                    AppResolver.InstalledApp(packageName = pkg, activityName = act, label = lbl)
+                } else {
+                    null
+                }
+            }
+
+        val out = ArrayList<AppResolver.InstalledApp>(fromLauncher.size + 12)
+        out.addAll(fromLauncher)
+        val seenPackages = fromLauncher.map { it.packageName.lowercase() }.toHashSet()
+
+        // Ensure known apps hidden from standard launcher queries on strict OEM ROMs are still discoverable
+        for ((canonical, pkgList) in AppResolver.KNOWN_APP_PACKAGES) {
+            for (pkg in pkgList) {
+                if (pkg.lowercase() !in seenPackages && pm.getLaunchIntentForPackage(pkg) != null) {
+                    val appLabel = runCatching {
+                        val info = pm.getApplicationInfo(pkg, 0)
+                        pm.getApplicationLabel(info)?.toString()?.trim().orEmpty()
+                    }.getOrDefault("").ifBlank { canonical }
+                    out.add(AppResolver.InstalledApp(packageName = pkg, activityName = "", label = appLabel))
+                    seenPackages.add(pkg.lowercase())
+                }
+            }
+        }
+        return out
+    }
+
+    private fun buildExactLaunchIntent(pm: PackageManager, app: AppResolver.InstalledApp): Intent? {
+        if (app.activityName.isNotBlank()) {
+            return Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName(app.packageName, app.activityName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            }
+        }
+        return pm.getLaunchIntentForPackage(app.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         }
     }
 
-    fun openUrl(url: String): JsonObject {
+    private fun awaitForegroundPackage(
+        svc: com.jarvis.assistant.service.JarvisAccessibilityService?,
+        launchIntent: Intent,
+        acceptedPackages: Set<String>
+    ): Boolean {
+        if (svc == null) return false
+        val acceptedLower = acceptedPackages.map { it.lowercase() }.toSet()
+        val deadline = SystemClock.uptimeMillis() + 1_850L
+        var retried = false
+        val start = SystemClock.uptimeMillis()
+
+        while (SystemClock.uptimeMillis() < deadline) {
+            val activePkg = runCatching {
+                svc.rootInActiveWindow?.packageName?.toString()?.trim()?.lowercase().orEmpty()
+            }.getOrDefault("")
+            if (activePkg in acceptedLower) {
+                // Brief settle so the app's first interactive tree finishes inflating before inspect_screen
+                Thread.sleep(180L)
+                svc.liveScreenMonitor?.forceRefreshNow()
+                return true
+            }
+            val elapsed = SystemClock.uptimeMillis() - start
+            if (!retried && elapsed >= 750L &&
+                (activePkg.isEmpty() || activePkg == context.packageName.lowercase() || AppResolver.isLauncherPackage(activePkg))
+            ) {
+                retried = true
+                runCatching { svc.startActivity(launchIntent) }
+            }
+            Thread.sleep(90L)
+        }
+        svc.liveScreenMonitor?.forceRefreshNow()
+        val finalPkg = runCatching {
+            svc.rootInActiveWindow?.packageName?.toString()?.trim()?.lowercase().orEmpty()
+        }.getOrDefault("")
+        return finalPkg in acceptedLower
+    }
+
+    fun openUrl(url: String, browserApp: String? = null): JsonObject {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return fail("invalid_arg", "url is required.")
         val normalized = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
@@ -140,12 +229,24 @@ class DirectTools(private val context: Context) {
         } else {
             "https://$trimmed"
         }
+        val targetBrowserPkg = if (!browserApp.isNullOrBlank()) {
+            when (val res = AppResolver.resolve(browserApp, queryInstalledLauncherApps())) {
+                is AppResolver.Resolution.Matched -> res.app.packageName
+                else -> return fail("app_not_found", "Requested browser '$browserApp' is not installed.")
+            }
+        } else {
+            null
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!targetBrowserPkg.isNullOrBlank()) {
+                setPackage(targetBrowserPkg)
+            }
         }
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
         return runCatching {
-            context.startActivity(intent)
-            ok("Opened URL", mapOf("url" to normalized))
+            launchCtx.startActivity(intent)
+            ok("Opened URL", mapOf("url" to normalized, "package" to targetBrowserPkg.orEmpty()))
         }.getOrElse {
             fail("open_url_failed", it.message ?: "Could not open URL.")
         }
@@ -438,14 +539,32 @@ class DirectTools(private val context: Context) {
 
     fun shareSavedFile(filenameQuery: String, targetApp: String? = null): JsonObject {
         val q = filenameQuery.trim().lowercase()
-        val targetPkg = when (targetApp?.trim()?.lowercase()) {
-            "whatsapp" -> "com.whatsapp"
-            "whatsapp business" -> "com.whatsapp.w4b"
-            "messenger" -> "com.facebook.orca"
-            "telegram" -> "org.telegram.messenger"
-            "gmail", "email" -> "com.google.android.gm"
-            else -> null
+        val explicitTarget = targetApp?.trim()?.takeIf { it.isNotEmpty() }
+        val targetPkg: String? = if (explicitTarget != null) {
+            val lowerTarget = explicitTarget.lowercase()
+            if (lowerTarget in setOf("bluetooth", "quick share", "nearby share", "ব্লুটুথ")) {
+                null
+            } else {
+                when (val resolved = AppResolver.resolve(explicitTarget, queryInstalledLauncherApps())) {
+                    is AppResolver.Resolution.Matched -> {
+                        if (BlockedApps.isBlockedAppOrPackage(resolved.app.packageName, resolved.app.label)) {
+                            return fail("blocked_app", "Sharing to financial or credential apps is blocked.")
+                        }
+                        resolved.app.packageName
+                    }
+                    is AppResolver.Resolution.Ambiguous -> {
+                        val names = resolved.candidates.joinToString(", ") { it.label }
+                        return fail("ambiguous_app", "Multiple apps match '$explicitTarget': $names. Ask the user which app to share to.")
+                    }
+                    is AppResolver.Resolution.NotFound -> {
+                        return fail("app_not_installed", "Target app '$explicitTarget' is not installed on this phone. Do NOT share to a different app.")
+                    }
+                }
+            }
+        } else {
+            null
         }
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
@@ -499,17 +618,14 @@ class DirectTools(private val context: Context) {
                     sendIntent
                 }
                 return runCatching {
-                    context.startActivity(chooser)
-                    ok("Opened share sheet for $matchedName.", mapOf("filename" to matchedName))
-                }.getOrElse {
-                    // Fallback to general share chooser if target app isn't installed.
-                    runCatching {
-                        sendIntent.setPackage(null)
-                        context.startActivity(
-                            Intent.createChooser(sendIntent, "Share $matchedName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                        ok("Opened share sheet for $matchedName.", mapOf("filename" to matchedName))
-                    }.getOrElse { e -> fail("share_failed", e.message ?: "Could not share file.") }
+                    launchCtx.startActivity(chooser)
+                    ok("Opened share sheet for $matchedName.", mapOf("filename" to matchedName, "package" to targetPkg.orEmpty()))
+                }.getOrElse { e ->
+                    if (!targetPkg.isNullOrBlank()) {
+                        fail("share_failed", "App '$explicitTarget' could not accept this file directly (${e.message ?: "no share target"}).")
+                    } else {
+                        fail("share_failed", e.message ?: "Could not share file.")
+                    }
                 }
             }
         } else {
@@ -535,8 +651,8 @@ class DirectTools(private val context: Context) {
                         sendIntent
                     }
                     return runCatching {
-                        context.startActivity(chooser)
-                        ok("Opened share sheet for ${file.name}.", mapOf("filename" to file.name))
+                        launchCtx.startActivity(chooser)
+                        ok("Opened share sheet for ${file.name}.", mapOf("filename" to file.name, "package" to targetPkg.orEmpty()))
                     }.getOrElse { e -> fail("share_failed", e.message ?: "Could not share file.") }
                 }
                 return ok("Found ${file.name} at ${file.absolutePath}.")
@@ -796,11 +912,11 @@ class DirectTools(private val context: Context) {
         }
     }
 
-    fun searchWebPage(query: String): JsonObject {
+    fun searchWebPage(query: String, browserApp: String? = null): JsonObject {
         val q = query.trim()
         if (q.isEmpty()) return fail("invalid_arg", "Search query is required.")
         val url = "https://www.google.com/search?q=${Uri.encode(q)}"
-        return openUrl(url)
+        return openUrl(url, browserApp)
     }
 
     fun setFocusMode(enabled: Boolean, minutes: Int? = null): JsonObject {
@@ -864,25 +980,6 @@ class DirectTools(private val context: Context) {
             .sortedByDescending { (_, sim) -> sim }
             .map { it.first }
             .distinctBy { "${it.first.lowercase()}|${it.second.filter(Char::isDigit).takeLast(10)}" }
-    }
-
-    companion object {
-        private val KNOWN_APP_PACKAGES: Map<String, List<String>> = mapOf(
-            "gemini" to listOf("com.google.android.apps.bard"),
-            "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
-            "messenger" to listOf("com.facebook.orca", "com.facebook.mlite"),
-            "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
-            "instagram" to listOf("com.instagram.android"),
-            "telegram" to listOf("org.telegram.messenger"),
-            "youtube" to listOf("com.google.android.youtube"),
-            "chrome" to listOf("com.android.chrome"),
-            "gmail" to listOf("com.google.android.gm"),
-            "maps" to listOf("com.google.android.apps.maps"),
-            "photos" to listOf("com.google.android.apps.photos"),
-            "play store" to listOf("com.android.vending"),
-            "files" to listOf("com.google.android.documentsui", "com.google.android.apps.nbu.files"),
-            "settings" to listOf("com.android.settings")
-        )
     }
 
     private fun ok(message: String, extras: Map<String, String> = emptyMap()): JsonObject {

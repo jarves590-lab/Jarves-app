@@ -64,10 +64,10 @@ object ToolDeclarations {
             add(
                 decl(
                     "share_file",
-                    "Share a saved file from Downloads/Jarvis (PDF, DOCX, XLSX, CSV, TXT, etc.) via Android share sheet or directly to WhatsApp/Messenger/Telegram/Gmail.",
+                    "Share a saved file from Downloads/Jarvis (PDF, DOCX, XLSX, CSV, TXT, etc.) via Android share sheet or directly to the exact app the user named.",
                     props = mapOf(
                         "filename" to prop("string", "Filename or keyword (leave empty for the latest saved Jarvis file)"),
-                        "target_app" to prop("string", "Optional target app: whatsapp, messenger, telegram, or gmail")
+                        "target_app" to prop("string", "Exact target app specified by user (e.g. whatsapp, whatsapp business, messenger, telegram, gmail, imo, instagram, drive)")
                     )
                 )
             )
@@ -186,8 +186,11 @@ object ToolDeclarations {
             add(
                 decl(
                     "search_web_page",
-                    "Open a Google Search webpage in the browser for a query.",
-                    props = mapOf("query" to prop("string", "Search query")),
+                    "Open a Google Search webpage in the browser ONLY when the user wants a web search (NEVER use this if the user specified a non-browser app like Facebook, TikTok, Instagram, Daraz, Maps, or Gemini).",
+                    props = mapOf(
+                        "query" to prop("string", "Search query"),
+                        "browser_app" to prop("string", "Optional specific browser app if named by user (e.g. Chrome, Brave, Opera)")
+                    ),
                     required = listOf("query")
                 )
             )
@@ -294,8 +297,8 @@ object ToolDeclarations {
             add(
                 decl(
                     "open_app",
-                    "Launch an installed app by name.",
-                    props = mapOf("app_name" to prop("string", "Display name of the app")),
+                    "Launch an installed app by its exact spoken name (English, Banglish, or Bengali). ALWAYS call this whenever the user specifies an app — NEVER tap Home Screen icons or substitute a different app.",
+                    props = mapOf("app_name" to prop("string", "Exact app name spoken by the user (e.g. WhatsApp, Messenger, Gemini, Gallery, Facebook Lite, Imo)")),
                     required = listOf("app_name")
                 )
             )
@@ -303,8 +306,11 @@ object ToolDeclarations {
             add(
                 decl(
                     "open_url",
-                    "Open a web URL directly in the browser or target app.",
-                    props = mapOf("url" to prop("string", "HTTP or HTTPS URL")),
+                    "Open a web URL in a browser ONLY when the user asked for a website/link (NEVER use open_url as a shortcut when the user asked for an installed app like Facebook, Instagram, Gemini, TikTok, or Daraz).",
+                    props = mapOf(
+                        "url" to prop("string", "HTTP or HTTPS URL"),
+                        "browser_app" to prop("string", "Optional specific browser app if named by user (e.g. Chrome, Brave, Opera)")
+                    ),
                     required = listOf("url")
                 )
             )
@@ -410,7 +416,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "call_contact",
-                    "Call a contact by name or phone number.",
+                    "Place a regular SIM cellular phone call ONLY. NEVER call this if the user specified an app like WhatsApp, Messenger, Imo, Telegram, or Instagram — for app calls, call open_app('<that app>') and tap the call button inside it.",
                     props = mapOf(
                         "name" to prop("string", "Contact name or phone number"),
                         "user_confirmed" to prop("boolean", "True after user confirms an uncalled contact")
@@ -563,11 +569,11 @@ object ToolDeclarations {
             add(
                 decl(
                     "transfer_file",
-                    "Safely resolve recipient (contacts + Bengali/English aliases) and file (existence, non-empty, size limit, sensitivity), enforce read-back confirmation, and launch targeted file share.",
+                    "Safely resolve recipient (contacts + Bengali/English aliases) and file (existence, non-empty, size limit, sensitivity), enforce read-back confirmation, and launch targeted file share in the EXACT app requested.",
                     props = mapOf(
                         "recipient" to prop("string", "Recipient name, alias (e.g. 'Rahim bhai'), or phone/email"),
                         "filename" to prop("string", "Exact filename or stem in Downloads/Jarvis or Downloads"),
-                        "target_app" to prop("string", "Target channel: whatsapp, telegram, messenger, gmail, bluetooth, or sms"),
+                        "target_app" to prop("string", "Exact target channel spoken by user: whatsapp, whatsapp business, telegram, messenger, gmail, imo, instagram, drive, bluetooth, or sms"),
                         "save_alias" to prop("string", "Optional alias phrase to save once recipient is confirmed"),
                         "user_confirmed" to prop("boolean", "True after user confirms 'Sending <file> to <recipient> on <app>?'")
                     ),
