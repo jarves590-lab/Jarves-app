@@ -739,8 +739,8 @@ class LiveVoiceSession(
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
         private const val VAD_END_SILENCE_MS = 900L
-        private const val EXTENDED_SILENCE_LOG_MS = 12_000L
-        private const val TURN_RESPONSE_TIMEOUT_MS = 15_000L
-        private const val MAX_SEND_FAILURES = 3
+        private const val EXTENDED_SILENCE_LOG_MS = Long.MAX_VALUE
+        private const val TURN_RESPONSE_TIMEOUT_MS = Long.MAX_VALUE
+        private const val MAX_SEND_FAILURES = 10
     }
 }

@@ -631,6 +631,19 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "generate_video",
+                    "Generate a cinematic or animated video using Nano Banana Pro AI from a text prompt, description, or story script, and save it to Downloads/Jarvis/.",
+                    props = mapOf(
+                        "prompt" to prop("string", "Detailed video description, scene script, or visual style prompt"),
+                        "duration_seconds" to prop("integer", "Optional duration in seconds (default 5, max 15)"),
+                        "aspect_ratio" to prop("string", "Optional aspect ratio", listOf("16:9", "9:16", "1:1"))
+                    ),
+                    required = listOf("prompt")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

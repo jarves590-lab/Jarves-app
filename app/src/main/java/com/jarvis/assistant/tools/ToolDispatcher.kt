@@ -580,6 +580,11 @@ class ToolDispatcher(
             )
             "undo_last_action" -> handleUndoLastAction()
             "export_diagnostics" -> handleExportDiagnostics()
+            "generate_video" -> handleGenerateVideo(
+                prompt = args.str("prompt"),
+                durationSec = if (args.has("duration_seconds") && !args.get("duration_seconds").isJsonNull) args.int("duration_seconds") else 5,
+                aspectRatio = args.str("aspect_ratio", "16:9")
+            )
             "task_done" -> {
                 val summary = args.str("summary")
                 if (prefs.isMemoryV2Enabled() && summary.isNotBlank()) {
