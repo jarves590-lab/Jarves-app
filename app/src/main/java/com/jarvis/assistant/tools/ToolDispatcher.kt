@@ -658,17 +658,15 @@ class ToolDispatcher(
             client.newCall(req).execute().use { it.body?.string() }
         }.getOrNull()
 
-        val opName = startResp?.let { resp ->
+        val opName: String? = startResp?.let { resp ->
             val parsed = try {
                 com.google.gson.JsonParser.parseString(resp).asJsonObject
-            } catch (e: Throwable) { null }
-            parsed?.let { o ->
-                if (o.get("error") != null) {
-                    val errMsg = o.get("error").asJsonObject.get("message")?.asString.orEmpty()
-                    return fail("video_api_error", "Gemini API error: ${errMsg.ifBlank { "unknown" }}")
-                }
-                o.get("name")?.asString.orEmpty().ifBlank { null }
+            } catch (e: Throwable) { null } ?: return@let null
+            if (parsed.get("error") != null) {
+                val errMsg = parsed.get("error").asJsonObject.get("message")?.asString.orEmpty()
+                return fail("video_api_error", "Gemini API error: ${errMsg.ifBlank { "unknown" }}")
             }
+            parsed.get("name")?.asString.orEmpty().ifBlank { null }
         } ?: return fail("video_api_error", "Could not reach Gemini video API. Check network and API key.")
 
         if (opName.isBlank()) {
