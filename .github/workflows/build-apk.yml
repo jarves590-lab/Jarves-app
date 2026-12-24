@@ -33,7 +33,10 @@ jobs:
       - name: Run Unit Tests and Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          if ! ./gradlew testDebugUnitTest assembleDebug --stacktrace; then
+            cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
+            exit 1
+          fi
           cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
 
       - name: Rename APK and Test Report

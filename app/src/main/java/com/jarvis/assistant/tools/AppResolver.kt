@@ -485,7 +485,7 @@ object AppResolver {
 
         // Tier 4: Vendor-prefix stripped exact match ("Google Classroom" -> "Classroom", "Microsoft Teams" -> "Teams")
         // Matches ONLY the specific product tail — NEVER the vendor prefix ("Google", "Microsoft", "Samsung")!
-        for (variant in listOf(canonical, primaryCleaned)) {
+        for (variant in (listOf(canonical) + cleanedVariants).distinct()) {
             val tail = stripVendorPrefix(variant)
             if (tail != null && tail.length >= 3) {
                 val tailMatches = installedApps.filter { app ->
@@ -501,13 +501,12 @@ object AppResolver {
         // Tier 5: Whole-word leading prefix match ("imo" -> "imo-International Calls & Chat" or "imo HD"),
         // rejecting mid-word substrings ("Simon", "Mimo"), suffix wrappers ("Status Saver for WhatsApp"),
         // and unrequested distinct sub-products ("YouTube" -> "YouTube Studio" / "YouTube Music").
+        val prefixQueries = (listOf(canonical) + cleanedVariants).distinct().filter { it.length >= 3 }
         val prefixCandidates = installedApps.filter { app ->
             val lbl = app.label.trim()
-            val startsWithWholeWord = listOf(canonical, primaryCleaned)
-                .filter { it.length >= 3 }
-                .any { q ->
-                    Regex("""^${Regex.escape(q)}([\s\-:_]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(lbl)
-                }
+            val startsWithWholeWord = prefixQueries.any { q ->
+                Regex("""^${Regex.escape(q)}([\s\-:_]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(lbl)
+            }
             startsWithWholeWord && !hasUnrequestedSubproduct(lbl, canonical)
         }
         if (prefixCandidates.size == 1) {
@@ -521,20 +520,28 @@ object AppResolver {
             return Resolution.Ambiguous(trimmed, sorted.take(4))
         }
 
-        // Tier 6: High-confidence phonetic/transliteration match (>= 0.88) across full app name
-        // (handles Bengali/Banglish local apps like "চালডাল" -> "Chaldal", "রকমারি" -> "Rokomari", "সহজ" -> "Shohoz").
+        // Tier 6: High-confidence phonetic/transliteration match (>= 0.88, or >= 0.82 with >= 0.12 margin)
+        // across full app name (handles Bengali/Banglish local apps like "চালডালে" -> "Chaldal", "রকমারি" -> "Rokomari").
+        val candidateQueries = (cleanedVariants + canonical).distinct().filter { it.length >= 3 }
         val fuzzyScored = installedApps
             .mapNotNull { app ->
                 if (hasUnrequestedSubproduct(app.label, canonical)) return@mapNotNull null
-                val sim = maxOf(
-                    TransliterationNormalizer.nameSimilarity(primaryCleaned, app.label),
-                    TransliterationNormalizer.nameSimilarity(canonical, app.label)
-                )
-                // Guard length ratio so a short word never fuzzy-matches a long unrelated title.
-                val qLen = TransliterationNormalizer.transliterateBengaliToLatin(canonical).trim().length
                 val lLen = TransliterationNormalizer.transliterateBengaliToLatin(app.label).trim().length
-                val ratioOk = qLen >= 3 && lLen >= 3 && (minOf(qLen, lLen).toFloat() / maxOf(qLen, lLen)) >= 0.65f
-                if (ratioOk && sim >= 0.82f) app to sim else null
+                if (lLen < 3) return@mapNotNull null
+                var bestSim = 0f
+                var bestRatioOk = false
+                for (q in candidateQueries) {
+                    val qLen = TransliterationNormalizer.transliterateBengaliToLatin(q).trim().length
+                    val ratio = if (maxOf(qLen, lLen) > 0) minOf(qLen, lLen).toFloat() / maxOf(qLen, lLen) else 0f
+                    if (qLen >= 3 && ratio >= 0.65f) {
+                        val sim = TransliterationNormalizer.nameSimilarity(q, app.label)
+                        if (sim > bestSim) {
+                            bestSim = sim
+                            bestRatioOk = true
+                        }
+                    }
+                }
+                if (bestRatioOk && bestSim >= 0.82f) app to bestSim else null
             }
             .sortedByDescending { it.second }
 
@@ -568,7 +575,7 @@ object AppResolver {
      * Bengali/Banglish locative suffixes ("-এ", "-তে", " e", " te") without corrupting base words.
      */
     fun buildCleanedQueryVariants(raw: String): List<String> {
-        val out = LinkedHashSet<String>(6)
+        val out = LinkedHashSet<String>(8)
         var s = raw.trim()
             .replace(Regex("""["'`“”‘’]"""), "")
             .replace(Regex("""\s+"""), " ")
@@ -582,27 +589,37 @@ object AppResolver {
             }
         }
 
+        // Keep pre-stripped phrase first so brand names containing "App" ("What's App", "হোয়াটস অ্যাপ") match directly!
+        val unstrippedLower = s.lowercase(Locale.US)
+        if (unstrippedLower.isNotEmpty()) out.add(unstrippedLower)
+
         // Strip trailing generic nouns & separate Bengali/Banglish particles (up to 2 passes, e.g. "WhatsApp app e")
+        var stripped = s
         repeat(2) {
-            s = stripTrailingAppParticles(s)
+            stripped = stripTrailingAppParticles(stripped)
         }
-        val baseLower = s.lowercase(Locale.US)
+        val baseLower = stripped.lowercase(Locale.US)
         if (baseLower.isNotEmpty()) out.add(baseLower)
 
         // Handle attached Bengali inflected suffixes:
         // e.g. "হোয়াটসঅ্যাপে" -> "হোয়াটসঅ্যাপ", "মেসেঞ্জারে" -> "মেসেঞ্জার", "ইউটিউবে" -> "ইউটিউব",
-        // "ইমোতে" -> "ইমো", "জেমিনিতে" -> "জেমিনি", "গ্যালারিতে" -> "গ্যালারি", "ক্যামেরায়" -> "ক্যামেরা"
+        // "ইমোতে" -> "ইমো", "জেমিনিতে" -> "জেমিনি", "গ্যালারিতে" -> "গ্যালারি", "চালডালে" -> "চালডাল"
         for (bnSuffix in listOf("অ্যাপে", "অ্যাপ", "তে", "কে", "ের", "টা", "টি", "য়", "য়")) {
             if (baseLower.endsWith(bnSuffix) && baseLower.length > bnSuffix.length + 1) {
                 out.add(baseLower.removeSuffix(bnSuffix).trim())
             }
         }
-        // Attached Bengali "-এ" vowel sign ('ে' = \u09C7) at end of word (e.g. "হোয়াটসঅ্যাপে" -> "হোয়াটসঅ্যাপ")
-        val snapshot = out.toList()
-        for (candidate in snapshot) {
+        // Attached Bengali "-এ" vowel sign ('ে' = \u09C7) at end of word BEFORE Latin transliteration
+        val preVowelSnapshot = out.toList()
+        for (candidate in preVowelSnapshot) {
             if (candidate.endsWith('\u09C7') && candidate.length >= 4) {
                 out.add(candidate.dropLast(1).trim())
             }
+        }
+
+        // Now transliterate every variant (including vowel-stripped stems!) to Latin
+        val allBengaliAndRaw = out.toList()
+        for (candidate in allBengaliAndRaw) {
             val latin = TransliterationNormalizer.transliterateBengaliToLatin(candidate)
                 .lowercase(Locale.US)
                 .replace(Regex("""\s+"""), " ")
