@@ -199,6 +199,10 @@ class JarvisController private constructor(context: Context) {
     }
 
     private fun onWakePhraseDetected() {
+        onWakePhraseDetected(null)
+    }
+
+    private fun onWakePhraseDetected(capturedTail: ByteArray?) {
         micExecutor.execute {
             wakeRequiredAfterPause = false
             wakeWordEngine.stopSync()
@@ -206,13 +210,13 @@ class JarvisController private constructor(context: Context) {
                 showTransientError("add your api key in settings")
                 if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
                     wakeWordEngine.start(
-                        onWakeDetected = { onWakePhraseDetected() },
+                        onWakeDetected = { onWakePhraseDetected(null) },
                         onError = { err -> showTransientError(err) }
                     )
                 }
                 return@execute
             }
-            startLiveSessionInternal()
+            startLiveSessionInternal(preRollAudio = capturedTail)
         }
     }
 
@@ -306,7 +310,7 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
-    private fun startLiveSessionInternal(isBusyCall: Boolean = false) {
+    private fun startLiveSessionInternal(isBusyCall: Boolean = false, preRollAudio: ByteArray? = null) {
         if (activeSession != null) return
         // Ensure the microphone foreground service + wake lock stay active for the entire
         // live conversation so Android never revokes mic access when switching apps.
@@ -348,7 +352,7 @@ class JarvisController private constructor(context: Context) {
             onSessionFinished = { handleSessionFinished() }
         )
         activeSession = session
-        session.start()
+        session.start(preRollAudio = preRollAudio)
     }
 
     private fun handleSessionFinished() {

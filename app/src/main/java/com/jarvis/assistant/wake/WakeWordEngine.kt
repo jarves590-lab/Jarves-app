@@ -44,6 +44,18 @@ class WakeWordEngine(
     private var echoCanceler: AcousticEchoCanceler? = null
 
     fun start(onWakeDetected: () -> Unit, onError: (String) -> Unit): Boolean {
+        return start(onWakeDetected, onError, onWakeWithAudio = null)
+    }
+
+    /**
+     * Same as [start] but delivers the audio captured after the wake phrase so the caller
+     * can hand it to the live session instead of losing the spoken command.
+     */
+    fun start(
+        onWakeDetected: () -> Unit,
+        onError: (String) -> Unit,
+        onWakeWithAudio: ((ByteArray) -> Unit)? = null
+    ): Boolean {
         synchronized(lock) {
             if (running.get()) return true
 
@@ -96,6 +108,11 @@ class WakeWordEngine(
                 var consecutiveErrors = 0
                 var consecutiveZeros = 0
                 var lastReopenMs = 0L
+                // Captures audio spoken AFTER the wake phrase (the actual command) so the
+                // Gemini Live session never misses it during the wake→live handoff gap.
+                val tailChunks = ArrayList<ByteArray>(MAX_TAIL_CHUNKS)
+                val tailLock = Any()
+                var tailCapturing = false
 
                 while (running.get()) {
                     val read = activeRecord.read(buffer, 0, buffer.size)
@@ -155,6 +172,12 @@ class WakeWordEngine(
                                 speakerVerifier.isOwner(ringBuffer.snapshot(), ownerPrint)
                             if (allowed) {
                                 running.set(false)
+                                // Capture a short tail (the command spoken right after "hey jarvis")
+                                // so the live session never loses it during the wake→live handoff.
+                                val tail = captureTail(activeRecord)
+                                if (onWakeWithAudio != null && tail != null && tail.isNotEmpty()) {
+                                    onWakeWithAudio(tail)
+                                }
                                 onWakeDetected()
                                 break
                             }
@@ -304,6 +327,42 @@ class WakeWordEngine(
         return true
     }
 
+    /**
+     * Reads a short window of audio AFTER the wake phrase so the command spoken right after
+     * "hey jarvis" is not lost during the wake→live handoff. Returns the concatenated PCM
+     * (or null if nothing captured). This does not disturb the live mic — it runs briefly
+     * before the caller starts the live session.
+     */
+    private fun captureTail(activeRecord: AudioRecord): ByteArray? {
+        val captured = ArrayList<ByteArray>(MAX_TAIL_CHUNKS)
+        val totalTarget = MAX_TAIL_BYTES
+        var collected = 0
+        val buf = ByteArray(READ_BYTES)
+        val deadline = SystemClock.elapsedRealtime() + TAIL_CAPTURE_MS
+        while (collected < totalTarget && SystemClock.elapsedRealtime() < deadline) {
+            val read = try {
+                activeRecord.read(buf, 0, buf.size)
+            } catch (t: Throwable) {
+                break
+            }
+            if (read <= 0) {
+                if (read < 0) break
+                continue
+            }
+            val copy = buf.copyOf(read)
+            captured.add(copy)
+            collected += read
+        }
+        if (captured.isEmpty()) return null
+        val out = ByteArray(collected)
+        var offset = 0
+        for (chunk in captured) {
+            chunk.copyInto(out, offset)
+            offset += chunk.size
+        }
+        return out
+    }
+
     private fun enableNoiseCancellation(sessionId: Int) {
         runCatching { echoCanceler?.release() }
         echoCanceler = null
@@ -334,5 +393,8 @@ class WakeWordEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val READ_BYTES = 3200 // 100 ms @ 16 kHz mono 16-bit
+        private const val MAX_TAIL_CHUNKS = 40
+        private const val MAX_TAIL_BYTES = READ_BYTES * MAX_TAIL_CHUNKS
+        private const val TAIL_CAPTURE_MS = 2_000L
     }
 }

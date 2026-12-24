@@ -134,8 +134,22 @@ class LiveVoiceSession(
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
 
-    fun start() {
+    fun start(preRollAudio: ByteArray? = null) {
         if (!active.compareAndSet(false, true)) return
+        if (preRollAudio != null && preRollAudio.isNotEmpty()) {
+            val chunkSize = MicRecorder.CHUNK_BYTES
+            val aligned = if (preRollAudio.size % 2 == 0) preRollAudio else preRollAudio.copyOf(preRollAudio.size - 1)
+            var offset = 0
+            synchronized(pendingSetupLock) {
+                while (offset < aligned.size) {
+                    val len = minOf(chunkSize, aligned.size - offset)
+                    pendingSetupAudio.addLast(aligned.copyOfRange(offset, offset + len))
+                    offset += len
+                }
+            }
+            hadSpeechDuringSetup = true
+            logEvent("PRE_ROLL_SEEDED: ${preRollAudio.size} bytes")
+        }
         userStopped.set(false)
         greetedCaller.set(false)
         greetedOnStart.set(false)
