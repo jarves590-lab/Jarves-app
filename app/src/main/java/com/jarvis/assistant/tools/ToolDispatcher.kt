@@ -4,8 +4,10 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
 import android.os.PowerManager
+import android.util.Base64
 import android.util.Log
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jarvis.assistant.agent.AgentSystemsHub
 import com.jarvis.assistant.agent.RecoveryEngine
 import com.jarvis.assistant.data.JarvisConstants
@@ -18,6 +20,10 @@ import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -161,6 +167,7 @@ class ToolDispatcher(
 
         val timeoutSec = when (name) {
             "create_file", "create_workflow_json", "see_screen", "export_memory", "import_memory", "export_diagnostics", "transfer_file" -> FILE_TOOL_TIMEOUT_SECONDS
+            "generate_video" -> VIDEO_GEN_TIMEOUT_SECONDS
             else -> TOOL_TIMEOUT_SECONDS
         }
         val future = executor.submit(Callable { executeTool(name, args) })
@@ -275,6 +282,7 @@ class ToolDispatcher(
             "diagnose_and_recover" -> "self-healing check"
             "undo_last_action" -> "undoing last step"
             "export_diagnostics" -> "exporting diagnostics"
+            "generate_video" -> "generating Nano Banana Pro video"
             "task_done" -> "done"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
         }
@@ -598,6 +606,134 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    /**
+     * Nano Banana Pro / Gemini real video generation.
+     * Calls the Gemini REST API (generateVideos) to synthesize the video from the prompt,
+     * polls the long-running operation, downloads the MP4, and saves it to Downloads/Jarvis.
+     */
+    private fun handleGenerateVideo(
+        prompt: String,
+        durationSec: Int,
+        aspectRatio: String
+    ): JsonObject {
+        val cleaned = prompt.trim()
+        if (cleaned.isEmpty()) {
+            return fail("empty_prompt", "Video prompt cannot be empty.")
+        }
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            return fail("missing_api_key", "Add your Gemini API key in Settings first, then try again.")
+        }
+        val safePrompt = cleaned.take(250)
+        val duration = durationSec.coerceIn(5, 15)
+        val ratio = aspectRatio.ifBlank { "16:9" }.take(10)
+        val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+        val fileName = "NanoBanana_Video_$timestamp.mp4"
+        val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        val jarvisDir = java.io.File(downloadsDir, "Jarvis")
+        if (!jarvisDir.exists()) jarvisDir.mkdirs()
+
+        // Step 1: Kick off video generation via Gemini API.
+        val startJson = com.google.gson.Gson().toJson(com.google.gson.JsonObject().apply {
+            addProperty("model", "veo-3.0-generate-001")
+            addProperty(
+                "prompt",
+                "Cinematic video. $safePrompt. High quality, natural motion, no text overlays."
+            )
+            add("parameters", com.google.gson.JsonObject().apply {
+                addProperty("sampleCount", "1")
+                addProperty("durationSeconds", duration.toString())
+                addProperty("aspectRatio", ratio)
+            })
+        })
+        val startUrl = "https://generativelanguage.googleapis.com/v1beta/models/veo-3.0-generate-001:generateVideos?key=$apiKey"
+        val startResp = runCatching {
+            val req = okhttp3.Request.Builder().url(startUrl)
+                .post(startJson.toRequestBody("application/json".toMediaType()))
+                .build()
+            val client = okhttp3.OkHttpClient()
+            client.newCall(req).execute().use { it.body?.string() }
+        }.getOrNull()
+
+        val opName = startResp?.let { resp ->
+            val parsed = try {
+                com.google.gson.JsonParser.parseString(resp).asJsonObject
+            } catch (e: Throwable) { null }
+            parsed?.let { o ->
+                if (o.get("error") != null) {
+                    val errMsg = o.get("error").asJsonObject.get("message")?.asString.orEmpty()
+                    return fail("video_api_error", "Gemini API error: ${errMsg.ifBlank { "unknown" }}")
+                }
+                o.get("name")?.asString.orEmpty().ifBlank { null }
+            }
+        } ?: return fail("video_api_error", "Could not reach Gemini video API. Check network and API key.")
+
+        if (opName.isBlank()) {
+            return fail("video_api_error", "Gemini returned no operation ID for video generation.")
+        }
+
+        // Step 2: Poll the operation until the video is ready, then download.
+        val pollUrl = "https://generativelanguage.googleapis.com/v1beta/$opName?key=$apiKey"
+        val pollClient = okhttp3.OkHttpClient()
+        var videoBase64: String? = null
+        val deadline = System.currentTimeMillis() + 180_000L // 3 min max wait
+        while (System.currentTimeMillis() < deadline) {
+            val pollResp = runCatching {
+                pollClient.newCall(okhttp3.Request.Builder().url(pollUrl).build()).execute().use { it.body?.string() }
+            }.getOrNull()
+            if (pollResp == null) {
+                Thread.sleep(2000L)
+                continue
+            }
+            val obj = try { com.google.gson.JsonParser.parseString(pollResp).asJsonObject } catch (e: Throwable) { null } ?: break
+            val done = obj.get("done")?.asBoolean == true
+            val videoBase64Candidate = obj
+                .getAsJsonArray("video")
+                ?.let { arr -> if (arr.size() > 0) arr.get(0).asJsonObject else null }
+                ?.getAsJsonArray("encodedVideo")?.let { arr2 -> if (arr2.size() > 0) arr2.get(0).asJsonObject else null }
+                ?.get("bytesBase64Encoded")?.asString?.ifBlank { null }
+            if (videoBase64Candidate != null) {
+                videoBase64 = videoBase64Candidate
+                break
+            }
+            if (done && videoBase64Candidate == null) {
+                // Done but no video yet (maybe processing); keep polling briefly
+                Thread.sleep(2000L)
+                continue
+            }
+            Thread.sleep(2000L)
+        }
+
+        if (videoBase64.isNullOrBlank()) {
+            return fail("video_timeout", "Video generation timed out or returned no video. Try a shorter prompt or retry.")
+        }
+
+        // Step 3: Decode and save the MP4 to Downloads/Jarvis.
+        val mp4Bytes = try {
+            android.util.Base64.decode(videoBase64, android.util.Base64.DEFAULT)
+        } catch (t: Throwable) {
+            return fail("video_decode_failed", "Could not decode video data: ${t.message}")
+        }
+        val saved = try {
+            val file = java.io.File(jarvisDir, fileName)
+            java.io.FileOutputStream(file).use { it.write(mp4Bytes) }
+            file
+        } catch (t: Throwable) {
+            return fail("video_save_failed", "Failed to save video: ${t.message}")
+        }
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("filename", fileName)
+            addProperty("path", saved.absolutePath)
+            addProperty("prompt", safePrompt)
+            addProperty("duration_seconds", duration)
+            addProperty("aspect_ratio", ratio)
+            addProperty("size_bytes", mp4Bytes.size)
+            addProperty("message", "Nano Banana Pro video generated and saved to ${saved.absolutePath} (${mp4Bytes.size} bytes, $duration s, $ratio).")
         }
     }
 
@@ -1450,6 +1586,7 @@ class ToolDispatcher(
     companion object {
         private const val TOOL_TIMEOUT_SECONDS = 8L
         private const val FILE_TOOL_TIMEOUT_SECONDS = 15L
+        private const val VIDEO_GEN_TIMEOUT_SECONDS = 180L
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }
