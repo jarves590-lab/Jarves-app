@@ -517,7 +517,33 @@ class ToolDispatcher(
             "battery_optimizer" -> handleBatteryOptimizer(
                 action = args.str("action", "status")
             )
-"create_file" -> fileTools.createFile(
+            "translate_text" -> handleTranslateText(
+                text = args.str("text"),
+                targetLanguage = args.str("target_language"),
+                sourceLanguage = args.str("source_language").ifBlank { null }
+            )
+            "read_screen_aloud" -> handleReadScreenAloud()
+            "summarize_content" -> handleSummarizeContent(
+                content = args.str("content"),
+                maxPoints = args.int("max_points", 5)
+            )
+            "web_reader" -> handleWebReader(
+                url = args.str("url"),
+                maxChars = args.int("max_chars", 3000)
+            )            "translate_text" -> handleTranslateText(
+                text = args.str("text"),
+                targetLanguage = args.str("target_language"),
+                sourceLanguage = args.str("source_language").ifBlank { null }
+            )
+            "read_screen_aloud" -> handleReadScreenAloud()
+            "summarize_content" -> handleSummarizeContent(
+                content = args.str("content"),
+                maxPoints = args.int("max_points", 5)
+            )
+            "web_reader" -> handleWebReader(
+                url = args.str("url"),
+                maxChars = args.int("max_chars", 3000)
+            )"create_file" -> fileTools.createFile(
                 format = args.str("format"),
                 filename = args.str("filename"),
                 title = args.str("title"),
@@ -1725,5 +1751,7 @@ class ToolDispatcher(
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }
+
+
 
 

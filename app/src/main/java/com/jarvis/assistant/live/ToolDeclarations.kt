@@ -427,6 +427,49 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "translate_text",
+                    "Translate text from one language to another in real-time (Bengali, English, Hindi, Arabic, Spanish, French, etc.)."
+                    , props = mapOf(
+                        "text" to prop("string", "Text to translate"),
+                        "target_language" to prop("string", "Target language (e.g. bengali, english, hindi, arabic, spanish, french)"),
+                        "source_language" to prop("string", "Optional source language (auto-detect if empty)")
+                    ),
+                    required = listOf("text", "target_language")
+                )
+            )
+
+            add(
+                decl(
+                    "read_screen_aloud",
+                    "Read the text content of the current screen aloud to the user (useful when user cannot look at screen)."
+                )
+            )
+
+            add(
+                decl(
+                    "summarize_content",
+                    "Summarize long text, notifications, articles, or documents into key points."
+                    , props = mapOf(
+                        "content" to prop("string", "Text content to summarize"),
+                        "max_points" to prop("integer", "Optional max summary points (default 5)")
+                    ),
+                    required = listOf("content")
+                )
+            )
+
+            add(
+                decl(
+                    "web_reader",
+                    "Read the main text content of a webpage aloud to the user (fetches page, extracts text, reads it)."
+                    , props = mapOf(
+                        "url" to prop("string", "URL of the webpage to read"),
+                        "max_chars" to prop("integer", "Optional max characters to read (default 3000)")
+                    ),
+                    required = listOf("url")
+                )
+            )
+            add(
+                decl(
                     "emergency_sos",
                     "Send emergency SOS message to emergency contact with location in critical situation."
                     , props = mapOf(
@@ -468,6 +511,46 @@ object ToolDeclarations {
                     , props = mapOf(
                         "action" to prop("string", "Action: check, optimize, or status")
                     )
+                )
+            )
+            add(
+                decl(
+                    "translate_text",
+                    "Translate text from one language to another in real-time (Bengali, English, Hindi, Arabic, Spanish, French, etc.).",
+                    props = mapOf(
+                        "text" to prop("string", "Text to translate"),
+                        "target_language" to prop("string", "Target language (e.g. bengali, english, hindi, arabic, spanish, french)"),
+                        "source_language" to prop("string", "Optional source language (auto-detect if empty)")
+                    ),
+                    required = listOf("text", "target_language")
+                )
+            )
+            add(
+                decl(
+                    "read_screen_aloud",
+                    "Read the text content of the current screen aloud to the user (useful when user cannot look at screen)."
+                )
+            )
+            add(
+                decl(
+                    "summarize_content",
+                    "Summarize long text, notifications, articles, or documents into key points.",
+                    props = mapOf(
+                        "content" to prop("string", "Text content to summarize"),
+                        "max_points" to prop("integer", "Optional max summary points (default 5)")
+                    ),
+                    required = listOf("content")
+                )
+            )
+            add(
+                decl(
+                    "web_reader",
+                    "Read the main text content of a webpage aloud to the user (fetches page, extracts text, reads it).",
+                    props = mapOf(
+                        "url" to prop("string", "URL of the webpage to read"),
+                        "max_chars" to prop("integer", "Optional max characters to read (default 3000)")
+                    ),
+                    required = listOf("url")
                 )
             )
             add(
@@ -803,4 +886,5 @@ object ToolDeclarations {
         }
     }
 }
+
 
