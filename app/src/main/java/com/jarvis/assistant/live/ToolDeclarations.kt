@@ -650,6 +650,46 @@ object ToolDeclarations {
                     required = listOf("summary")
                 )
             )
+
+            add(
+                decl(
+                    "add_github_skill",
+                    "Register a GitHub repository as an automation skill so Jarvis can fetch and execute its workflows, scripts, or agents.",
+                    props = mapOf(
+                        "skill_name" to prop("string", "Short name for this skill (e.g. email_bot, file_backup, web_scraper)"),
+                        "repo_url" to prop("string", "Full GitHub repository URL (e.g. https://github.com/user/repo)")
+                    ),
+                    required = listOf("skill_name", "repo_url")
+                )
+            )
+
+            add(
+                decl(
+                    "list_github_skills",
+                    "List all registered GitHub automation skills and their repo URLs."
+                )
+            )
+
+            add(
+                decl(
+                    "run_github_skill",
+                    "Execute a registered GitHub automation skill by name. Jarvis fetches the repo, reads its automation/workflow files (JSON, YAML, Python, shell), and runs the steps using available phone tools.",
+                    props = mapOf(
+                        "skill_name" to prop("string", "Name of the registered skill to run"),
+                        "input_data" to prop("string", "Optional input data or parameters to pass to the skill")
+                    ),
+                    required = listOf("skill_name")
+                )
+            )
+
+            add(
+                decl(
+                    "remove_github_skill",
+                    "Remove a registered GitHub automation skill by name.",
+                    props = mapOf("skill_name" to prop("string", "Name of the skill to remove")),
+                    required = listOf("skill_name")
+                )
+            )
         }
     }
 

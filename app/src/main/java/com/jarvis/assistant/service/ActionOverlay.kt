@@ -29,22 +29,22 @@ class ActionOverlay(private val service: AccessibilityService) {
 
     fun showTap(bounds: Rect, label: String, longPress: Boolean = false) {
         val color = if (longPress) Color.rgb(255, 193, 7) else Color.rgb(0, 229, 255)
-        showDotAt(bounds.exactCenterX(), bounds.exactCenterY(), color)
+        showDotAt(bounds.exactCenterX(), bounds.exactCenterY(), color, label)
     }
 
     fun showType(bounds: Rect, label: String) {
-        showDotAt(bounds.exactCenterX(), bounds.exactCenterY(), Color.rgb(105, 240, 174))
+        showDotAt(bounds.exactCenterX(), bounds.exactCenterY(), Color.rgb(105, 240, 174), label)
     }
 
     fun showScroll(direction: String) {
         // Subtle indicator dot near center for scroll actions.
         val metrics = service.resources.displayMetrics
-        showDotAt(metrics.widthPixels * 0.5f, metrics.heightPixels * 0.5f, Color.rgb(179, 136, 255))
+        showDotAt(metrics.widthPixels * 0.5f, metrics.heightPixels * 0.5f, Color.rgb(179, 136, 255), "scroll: $direction")
     }
 
     fun showAction(caption: String, accentColor: Int = Color.rgb(0, 229, 255)) {
         val metrics = service.resources.displayMetrics
-        showDotAt(metrics.widthPixels * 0.5f, metrics.heightPixels * 0.10f, accentColor)
+        showDotAt(metrics.widthPixels * 0.5f, metrics.heightPixels * 0.10f, accentColor, caption)
     }
 
     fun clear() {

@@ -79,6 +79,9 @@ class JarvisPreferences(context: Context) {
     private val _socialCallAutoAnswerFlow = MutableStateFlow(isSocialCallAutoAnswerEnabled())
     val socialCallAutoAnswerFlow: StateFlow<Boolean> = _socialCallAutoAnswerFlow.asStateFlow()
 
+    private val _githubSkillsFlow = MutableStateFlow(getGitHubSkills())
+    val githubSkillsFlow: StateFlow<Map<String, String>> = _githubSkillsFlow.asStateFlow()
+
     private val _memoryIncognitoFlow = MutableStateFlow(isMemoryIncognito())
     val memoryIncognitoFlow: StateFlow<Boolean> = _memoryIncognitoFlow.asStateFlow()
 
@@ -175,6 +178,28 @@ class JarvisPreferences(context: Context) {
     fun setSocialCallAutoAnswerEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SOCIAL_CALL_AUTO_ANSWER, enabled).apply()
         _socialCallAutoAnswerFlow.value = enabled
+    }
+
+    fun getGitHubSkills(): Map<String, String> {
+        val raw = prefs.getString(KEY_GITHUB_SKILLS, null) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, String>>() {}.type
+            gson.fromJson<Map<String, String>>(raw, type).orEmpty()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setGitHubSkill(skillName: String, repoUrl: String) {
+        val updated = getGitHubSkills().toMutableMap()
+        updated[skillName.trim().lowercase()] = repoUrl.trim()
+        prefs.edit().putString(KEY_GITHUB_SKILLS, gson.toJson(updated)).apply()
+        _githubSkillsFlow.value = updated
+    }
+
+    fun removeGitHubSkill(skillName: String) {
+        val updated = getGitHubSkills().toMutableMap()
+        updated.remove(skillName.trim().lowercase())
+        prefs.edit().putString(KEY_GITHUB_SKILLS, gson.toJson(updated)).apply()
+        _githubSkillsFlow.value = updated
     }
 
     fun getBusyCallNote(): String = prefs.getString(KEY_BUSY_CALL_NOTE, "")?.trim().orEmpty()
@@ -366,6 +391,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_BUSY_CALL_MODE = "busy_call_mode_enabled"
         private const val KEY_BUSY_CALL_NOTE = "busy_call_mode_note"
         private const val KEY_SOCIAL_CALL_AUTO_ANSWER = "social_call_auto_answer"
+        private const val KEY_GITHUB_SKILLS = "github_automation_skills"
         private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
         private const val KEY_ROUTINES = "saved_routines"
         private const val KEY_FEATURE_LIVE_MONITORING = "feature_live_monitoring"

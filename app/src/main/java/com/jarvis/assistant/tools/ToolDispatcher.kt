@@ -167,6 +167,7 @@ class ToolDispatcher(
         val timeoutSec = when (name) {
             "create_file", "create_workflow_json", "see_screen", "export_memory", "import_memory", "export_diagnostics", "transfer_file" -> FILE_TOOL_TIMEOUT_SECONDS
             "generate_video" -> VIDEO_GEN_TIMEOUT_SECONDS
+            "add_github_skill", "list_github_skills", "run_github_skill", "remove_github_skill" -> GITHUB_SKILL_TIMEOUT_SECONDS
             else -> TOOL_TIMEOUT_SECONDS
         }
         val future = executor.submit(Callable { executeTool(name, args) })
@@ -604,6 +605,47 @@ class ToolDispatcher(
                     addProperty("summary", summary)
                 }
             }
+            "add_github_skill" -> {
+                val skillName = args.str("skill_name").trim()
+                val repoUrl = args.str("repo_url").trim()
+                if (skillName.isEmpty() || repoUrl.isEmpty()) {
+                    fail("invalid_arg", "skill_name and repo_url are both required.")
+                } else {
+                    prefs.setGitHubSkill(skillName, repoUrl)
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("skill_name", skillName.lowercase())
+                        addProperty("repo_url", repoUrl)
+                        addProperty("message", "GitHub automation skill '$skillName' registered. Use 'run_github_skill' to execute it.")
+                    }
+                }
+            }
+            "list_github_skills" -> {
+                val skills = prefs.getGitHubSkills()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("count", skills.size.toString())
+                    addProperty(
+                        "skills",
+                        if (skills.isEmpty()) "No GitHub automation skills registered yet."
+                        else skills.entries.joinToString("\n") { "- ${it.key}: ${it.value}" }
+                    )
+                }
+            }
+            "run_github_skill" -> handleRunGitHubSkill(args.str("skill_name"), args.str("input_data"))
+            "remove_github_skill" -> {
+                val skillName = args.str("skill_name").trim()
+                if (skillName.isEmpty()) {
+                    fail("invalid_arg", "skill_name is required.")
+                } else {
+                    prefs.removeGitHubSkill(skillName)
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("skill_name", skillName.lowercase())
+                        addProperty("message", "GitHub automation skill '$skillName' removed.")
+                    }
+                }
+            }
             else -> fail("unknown_tool", "Unknown tool: $name")
         }
     }
@@ -732,6 +774,38 @@ class ToolDispatcher(
             addProperty("size_bytes", mp4Bytes.size)
             addProperty("message", "Nano Banana Pro video generated and saved to ${saved.absolutePath} (${mp4Bytes.size} bytes, $duration s, $ratio).")
         }
+    }
+
+    private fun handleRunGitHubSkill(skillName: String, inputData: String?): JsonObject {
+        val name = skillName.trim().lowercase()
+        if (name.isEmpty()) return fail("invalid_arg", "skill_name is required.")
+        val repoUrl = prefs.getGitHubSkills()[name]
+            ?: return fail("skill_not_found", "No registered GitHub skill named '$name'. Use 'list_github_skills' to see available skills.")
+
+        val result = try {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val url = repoUrl.removeSuffix("/").replace("github.com", "raw.githubusercontent.com") + "/main/automation.json"
+            val req = okhttp3.Request.Builder().url(url).build()
+            val resp = client.newCall(req).execute()
+            if (!resp.isSuccessful) {
+                return fail("repo_fetch_failed", "Could not fetch automation.json from $repoUrl (HTTP ${resp.code}). Ensure the repo has an automation.json file on the main branch.")
+            }
+            val body = resp.body?.string() ?: return fail("empty_response", "Empty response from GitHub.")
+            val json = com.google.gson.JsonParser.parseString(body).asJsonObject
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("skill_name", name)
+                addProperty("repo_url", repoUrl)
+                addProperty("automation_json", body)
+                addProperty("message", "Fetched automation skill '$name' from $repoUrl. Execute the steps defined in automation_json using available phone tools.")
+            }
+        } catch (t: Throwable) {
+            fail("fetch_error", "Failed to fetch skill: ${t.message}")
+        }
+        return result
     }
 
     private fun handleCreateWorkflowJson(
@@ -1584,6 +1658,7 @@ class ToolDispatcher(
         private const val TOOL_TIMEOUT_SECONDS = 8L
         private const val FILE_TOOL_TIMEOUT_SECONDS = 15L
         private const val VIDEO_GEN_TIMEOUT_SECONDS = 180L
+        private const val GITHUB_SKILL_TIMEOUT_SECONDS = 30L
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }
