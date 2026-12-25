@@ -67,7 +67,8 @@ class MainActivity : ComponentActivity() {
         ACCESSIBILITY_EXPLAINER,
         VOICE_LOCK,
         TRAINING,
-        MEMORY_VAULT
+        MEMORY_VAULT,
+        BROWSER
     }
 
     private lateinit var controller: JarvisController
@@ -227,6 +228,10 @@ class MainActivity : ComponentActivity() {
                                 incognitoPaused = memoryIncognito,
                                 onToggleIncognito = { paused -> controller.prefs.setMemoryIncognito(paused) },
                                 onBack = { route = Route.TRAINING }
+                            )
+                            Route.BROWSER -> BrowserScreen(
+                                url = "https://www.google.com",
+                                onBack = { route = Route.HOME }
                             )
                         }
                     }
