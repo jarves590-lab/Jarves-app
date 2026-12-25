@@ -76,6 +76,9 @@ class JarvisPreferences(context: Context) {
     private val _busyCallModeFlow = MutableStateFlow(isBusyCallModeEnabled())
     val busyCallModeFlow: StateFlow<Boolean> = _busyCallModeFlow.asStateFlow()
 
+    private val _socialCallAutoAnswerFlow = MutableStateFlow(isSocialCallAutoAnswerEnabled())
+    val socialCallAutoAnswerFlow: StateFlow<Boolean> = _socialCallAutoAnswerFlow.asStateFlow()
+
     private val _memoryIncognitoFlow = MutableStateFlow(isMemoryIncognito())
     val memoryIncognitoFlow: StateFlow<Boolean> = _memoryIncognitoFlow.asStateFlow()
 
@@ -165,6 +168,13 @@ class JarvisPreferences(context: Context) {
         }
         editor.apply()
         _busyCallModeFlow.value = enabled
+    }
+
+    fun isSocialCallAutoAnswerEnabled(): Boolean = prefs.getBoolean(KEY_SOCIAL_CALL_AUTO_ANSWER, false)
+
+    fun setSocialCallAutoAnswerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOCIAL_CALL_AUTO_ANSWER, enabled).apply()
+        _socialCallAutoAnswerFlow.value = enabled
     }
 
     fun getBusyCallNote(): String = prefs.getString(KEY_BUSY_CALL_NOTE, "")?.trim().orEmpty()
@@ -355,6 +365,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_VOICEPRINT_VECTOR = "owner_voiceprint_vector"
         private const val KEY_BUSY_CALL_MODE = "busy_call_mode_enabled"
         private const val KEY_BUSY_CALL_NOTE = "busy_call_mode_note"
+        private const val KEY_SOCIAL_CALL_AUTO_ANSWER = "social_call_auto_answer"
         private const val KEY_TRAINING_NOTES = "adaptive_training_notes"
         private const val KEY_ROUTINES = "saved_routines"
         private const val KEY_FEATURE_LIVE_MONITORING = "feature_live_monitoring"

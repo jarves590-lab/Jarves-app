@@ -265,6 +265,25 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    /**
+     * Called when an incoming WhatsApp/Messenger/Telegram/IMO/Instagram call is answered
+     * via Social Call Auto-Answer (Busy Call Mode OFF). Starts a live voice session where
+     * Jarvis speaks on the owner's behalf using the owner's trained voice & personality.
+     */
+    fun onSocialCallAnswered() {
+        scope.launch {
+            delay(1_000L) // Let WhatsApp/Messenger connect audio before turning on speakerphone.
+            enableSpeakerphoneForCall()
+            busyCallSessionActive = true
+            micExecutor.execute {
+                wakeWordEngine.stopSync()
+                if (activeSession == null && hasRecordAudioPermission() && !prefs.getApiKey().isNullOrBlank()) {
+                    startLiveSessionInternal(isBusyCall = false, forceSocialAnswer = true)
+                }
+            }
+        }
+    }
+
     fun onUserSimCallStateChanged(inCall: Boolean) {
         userSimCallActive = inCall
         if (inCall && !busyCallSessionActive) {
@@ -310,7 +329,7 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
-    private fun startLiveSessionInternal(isBusyCall: Boolean = false, preRollAudio: ByteArray? = null) {
+    private fun startLiveSessionInternal(isBusyCall: Boolean = false, forceSocialAnswer: Boolean = false, preRollAudio: ByteArray? = null) {
         if (activeSession != null) return
         // Ensure the microphone foreground service + wake lock stay active for the entire
         // live conversation so Android never revokes mic access when switching apps.
@@ -324,9 +343,9 @@ class JarvisController private constructor(context: Context) {
             context = appContext,
             prefs = prefs,
             toolDispatcher = toolDispatcher,
-            bypassVoiceLock = isBusyCall,
-            isBusyCallMode = isBusyCall,
-            forceSilentUserCallMode = !isBusyCall && userSimCallActive,
+            bypassVoiceLock = isBusyCall || forceSocialAnswer,
+            isBusyCallMode = isBusyCall || forceSocialAnswer,
+            forceSilentUserCallMode = !isBusyCall && !forceSocialAnswer && userSimCallActive,
             onAutoQuietForCall = { pauseForConversation() },
             onStateChanged = { state ->
                 _orbState.value = state

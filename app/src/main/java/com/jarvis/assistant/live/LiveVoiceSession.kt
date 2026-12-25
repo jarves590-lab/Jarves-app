@@ -31,6 +31,7 @@ class LiveVoiceSession(
     private val toolDispatcher: ToolDispatcher,
     private val bypassVoiceLock: Boolean = false,
     private val isBusyCallMode: Boolean = false,
+    private val forceSocialAnswer: Boolean = false,
     private val forceSilentUserCallMode: Boolean = false,
     private val onAutoQuietForCall: () -> Unit = {},
     private val onStateChanged: (OrbState) -> Unit,
@@ -119,6 +120,8 @@ class LiveVoiceSession(
     @Volatile
     private var inSilentUserCallMode = false
     @Volatile
+    private var isSocialCallAnswerSession = false
+    @Volatile
     private var sessionStartedMs = 0L
     @Volatile
     private var lastTurnLatencyMs = 0L
@@ -167,6 +170,7 @@ class LiveVoiceSession(
         audioRouter.acquire(isBusyCall = isBusyCallMode)
         inSilentUserCallMode = !isBusyCallMode &&
             (forceSilentUserCallMode || audioRouter.isPreservingExternalCall())
+        isSocialCallAnswerSession = forceSocialAnswer
         sessionStartedMs = SystemClock.elapsedRealtime()
         if (!isBusyCallMode && !inSilentUserCallMode) {
             ChimePlayer.playConnectChime()
@@ -295,6 +299,7 @@ class LiveVoiceSession(
             busyCallActive = isBusyCallMode,
             busyCallNote = prefs.getBusyCallNote(),
             silentUserCallActive = inSilentUserCallMode,
+            isSocialCallAnswer = isSocialCallAnswerSession,
             memoryVaultBlock = vaultBlock
         )
 
@@ -325,13 +330,13 @@ class LiveVoiceSession(
                         forwardChunkIfOwner(chunk)
                     }
                     val bufferedHasSpeech = hadSpeechDuringSetup || buffered.any { hasSpeechEnergy(it) }
-                    // On an auto-answered Busy Call, speak FIRST immediately so the caller
-                    // never hears awkward silence waiting for someone to talk.
-                    if (isBusyCallMode && greetedCaller.compareAndSet(false, true)) {
+                    // On an auto-answered call (Busy Call or Social Call Answer), speak FIRST
+                    // immediately so the caller never hears awkward silence waiting for someone to talk.
+                    if ((isBusyCallMode || isSocialCallAnswerSession) && greetedCaller.compareAndSet(false, true)) {
                         newClient.sendClientUserText(
-                            "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner (for example: 'Hello, ami ekhon ektu busy achi... bolo ki dorkar?'), ask how you can help, and listen carefully."
+                            "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner, ask how you can help, and listen carefully. Reply in the same language the caller uses (Bengali, Banglish, or English)."
                         )
-                    } else if (!isBusyCallMode && !inSilentUserCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
+                    } else if (!isBusyCallMode && !isSocialCallAnswerSession && !inSilentUserCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
                         // Give an instant warm greeting right after tapping the orb ONLY if the user
                         // is NOT on a phone call and did not already start speaking a command.
                         newClient.sendClientUserText(

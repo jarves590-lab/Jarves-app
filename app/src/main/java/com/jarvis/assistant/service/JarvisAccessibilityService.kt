@@ -214,13 +214,14 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * While Busy Call Mode is enabled, automatically answers incoming WhatsApp, Messenger,
-     * Telegram, IMO, or Instagram calls when a verified incoming-call screen appears.
+     * Automatically answers incoming WhatsApp, Messenger, Telegram, IMO, or Instagram calls
+     * when a verified incoming-call screen appears. Works with either Busy Call Mode OR
+     * Social Call Auto-Answer enabled.
      */
     private fun maybeAutoAnswerVoipCall(pkg: String?) {
         if (pkg.isNullOrBlank() || pkg !in VOIP_CALL_PACKAGES) return
         val controller = JarvisController.getInstance(applicationContext)
-        if (!controller.prefs.isBusyCallModeEnabled()) return
+        if (!controller.prefs.isBusyCallModeEnabled() && !controller.prefs.isSocialCallAutoAnswerEnabled()) return
 
         val now = System.currentTimeMillis()
         if (now - lastVoipAutoAnswerMs < VOIP_ANSWER_COOLDOWN_MS) return
@@ -240,7 +241,11 @@ class JarvisAccessibilityService : AccessibilityService() {
                 val clicked = answerBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 if (clicked) {
                     lastVoipAutoAnswerMs = System.currentTimeMillis()
-                    controller.onVoipCallAnsweredWhileBusy()
+                    if (controller.prefs.isBusyCallModeEnabled()) {
+                        controller.onVoipCallAnsweredWhileBusy()
+                    } else {
+                        controller.onSocialCallAnswered()
+                    }
                 }
             }
         }
