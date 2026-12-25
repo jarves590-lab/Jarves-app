@@ -427,6 +427,51 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "emergency_sos",
+                    "Send emergency SOS message to emergency contact with location in critical situation."
+                    , props = mapOf(
+                        "message" to prop("string", "Emergency message to send"),
+                        "contact_name" to prop("string", "Emergency contact name")
+                    ),
+                    required = listOf("message")
+                )
+            )
+
+            add(
+                decl(
+                    "save_voice_note",
+                    "Save a voice or text note to Downloads/Jarvis/Notes/ folder."
+                    , props = mapOf(
+                        "content" to prop("string", "Note content to save"),
+                        "filename" to prop("string", "Optional filename for the note")
+                    ),
+                    required = listOf("content")
+                )
+            )
+
+            add(
+                decl(
+                    "lock_app",
+                    "Lock or unlock a specific app on the phone."
+                    , props = mapOf(
+                        "app_name" to prop("string", "Name of the app to lock/unlock"),
+                        "lock" to prop("boolean", "True to lock, false to unlock")
+                    ),
+                    required = listOf("app_name", "lock")
+                )
+            )
+
+            add(
+                decl(
+                    "battery_optimizer",
+                    "Check battery status and suggest power saving optimizations."
+                    , props = mapOf(
+                        "action" to prop("string", "Action: check, optimize, or status")
+                    )
+                )
+            )
+            add(
+                decl(
                     "create_file",
                     "Create a file (PDF, Word docx, Excel xlsx, CSV, TXT, MD, JSON, HTML, or any text file) and save it to the phone's Downloads/Jarvis folder.",
                     props = mapOf(
@@ -758,3 +803,4 @@ object ToolDeclarations {
         }
     }
 }
+

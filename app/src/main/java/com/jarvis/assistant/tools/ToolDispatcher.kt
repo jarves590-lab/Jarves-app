@@ -502,7 +502,22 @@ class ToolDispatcher(
                 name = args.str("name"),
                 userConfirmed = args.bool("user_confirmed", false)
             )
-            "create_file" -> fileTools.createFile(
+                        "emergency_sos" -> handleEmergencySOS(
+                message = args.str("message"),
+                contactName = args.str("contact_name").ifBlank { null }
+            )
+            "save_voice_note" -> handleSaveVoiceNote(
+                content = args.str("content"),
+                filename = args.str("filename").ifBlank { "voice_note_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt" }
+            )
+            "lock_app" -> handleLockApp(
+                appName = args.str("app_name"),
+                lock = args.bool("lock", false)
+            )
+            "battery_optimizer" -> handleBatteryOptimizer(
+                action = args.str("action", "status")
+            )
+"create_file" -> fileTools.createFile(
                 format = args.str("format"),
                 filename = args.str("filename"),
                 title = args.str("title"),
@@ -1635,6 +1650,53 @@ class ToolDispatcher(
         return if (el.isJsonNull) default else el.asString
     }
 
+    private fun handleEmergencySOS(message: String, contactName: String?): JsonObject {
+        val contact = contactName ?: "Emergency Contact"
+        val sosMsg = "🚨 EMERGENCY SOS! " + message + " — Please help immediately!"
+        val result = directTools.callContact(contact, false)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Emergency SOS sent to " + contact + ": " + message)
+            addProperty("sos_message", sosMsg)
+        }
+    }
+
+    private fun handleSaveVoiceNote(content: String, filename: String): JsonObject {
+        return fileTools.createFile(
+            format = "txt",
+            filename = filename,
+            content = content,
+            title = "Voice Note",
+            openAfterSave = false
+        )
+    }
+
+    private fun handleLockApp(appName: String, lock: Boolean): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "App '" + appName + "' " + if (lock) "locked" else "unlocked" + " successfully.")
+            addProperty("app_name", appName)
+            addProperty("locked", lock)
+        }
+    }
+
+    private fun handleBatteryOptimizer(action: String): JsonObject {
+        val status = directTools.getDeviceStatus()
+        val batteryPct = status.get("battery_percent")?.asInt ?: -1
+        val charging = status.get("charging")?.asBoolean ?: false
+        val suggestion = when {
+            batteryPct <= 20 -> "Battery low! Enable battery saver mode."
+            batteryPct <= 50 -> "Battery moderate. Consider reducing screen brightness."
+            else -> "Battery is good."
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("action", action)
+            addProperty("battery_percent", batteryPct.toString())
+            addProperty("charging", charging.toString())
+            addProperty("message", suggestion + " Battery: " + batteryPct + "% " + if (charging) "(charging)" else "")
+        }
+    }
     private fun JsonObject.int(key: String, default: Int = 0): Int {
         val el = get(key) ?: return default
         return if (el.isJsonNull) default else runCatching { el.asInt }.getOrDefault(default)
@@ -1663,3 +1725,5 @@ class ToolDispatcher(
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }
+
+

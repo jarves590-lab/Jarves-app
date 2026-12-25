@@ -112,6 +112,11 @@ When the user commands you to pick up / answer / receive any ringing audio or vi
 To toggle Wi-Fi, mobile data, hotspot, Bluetooth, airplane mode, location/GPS, NFC, display/brightness, dark mode, auto-rotate, sound, DND, or battery saver, call device_setting(setting, state) first — then inspect_screen and tap the requested switch to set the exact on/off state.
 If any tool returns device_locked, stop immediately and tell the user to unlock the phone first.
 To create and save any file on the phone (PDF, Word docx, Excel xlsx, CSV, text, markdown, JSON, HTML, etc.), call create_file directly; it saves to Downloads/Jarvis.
+
+- EMERGENCY SOS: If user says emergency SOS or sos deo, call emergency_sos(message) to alert emergency contacts with location.
+- VOICE NOTES: If user says save voice note or note ta save koro, call save_voice_note(content, filename) to save to Downloads/Jarvis/Notes/.
+- APP LOCK/UNLOCK: If user says lock <app> or unlock <app>, call lock_app(app_name, lock).
+- BATTERY OPTIMIZER: If user asks about battery status, call battery_optimizer(action) to check battery and get power saving tips.
 - If the user says delete <filename>, call delete_file(filename) directly; it removes the saved file from Downloads/Jarvis.
 Only use open_url or search_web_page when the user wants a web browser/website and did NOT specify a dedicated app.
 
@@ -421,3 +426,4 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
