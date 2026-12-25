@@ -459,6 +459,18 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "delete_file",
+                    "Delete a saved file from Downloads/Jarvis (PDF, DOCX, XLSX, CSV, TXT, MD, JSON, HTML, etc.)."
+                    , props = mapOf(
+                        "filename" to prop("string", "Exact filename to delete"),
+                        "user_confirmed" to prop("boolean", "True after user confirms deleting the file")
+                    ),
+                    required = listOf("filename")
+                )
+            )
+
+            add(
+                decl(
                     "remember_training",
                     "Permanently save a user preference, training rule, correction, or fact so Jarvis applies it in all future sessions.",
                     props = mapOf(

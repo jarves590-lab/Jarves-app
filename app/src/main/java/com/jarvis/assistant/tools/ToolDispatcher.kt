@@ -511,6 +511,7 @@ class ToolDispatcher(
                 rows = FileTools.parseStringRows(args.arr("rows")),
                 openAfterSave = args.bool("open_after_save", false)
             )
+            "delete_file" -> fileTools.deleteFile(args.str("filename"))
             "remember_training" -> handleRememberTraining(args.str("note"))
             "forget_training" -> handleForgetTraining(args.str("query"))
             "set_model" -> {

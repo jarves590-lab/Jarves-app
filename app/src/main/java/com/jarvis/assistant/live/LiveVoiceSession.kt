@@ -215,8 +215,8 @@ class LiveVoiceSession(
                 if (!setupCompleted && level > SPEECH_ACTIVITY_THRESHOLD) {
                     hadSpeechDuringSetup = true
                 }
-                val echoSuppressed = isLoudspeakerEchoWindow(now) && level < BARGE_IN_LEVEL_THRESHOLD
-                if (!echoSuppressed && level > SPEECH_ACTIVITY_THRESHOLD) {
+                val echoSuppressed = isLoudspeakerEchoWindow(now) && level < BARGE_IN_LEVEL_THRESHOLD * 0.6f
+                if (!echoSuppressed && level > SPEECH_ACTIVITY_THRESHOLD * 0.8f) {
                     if (silenceMutedLogged) {
                         silenceMutedLogged = false
                         logEvent("UNMUTE: speech detected after extended silence")
@@ -750,9 +750,9 @@ class LiveVoiceSession(
 
     companion object {
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.025f
-        private const val BARGE_IN_LEVEL_THRESHOLD = 0.26f
-        private const val BARGE_IN_MIN_FRAMES = 2
-        private const val ECHO_TAIL_MS = 260L
+        private const val BARGE_IN_LEVEL_THRESHOLD = 0.12f
+        private const val BARGE_IN_MIN_FRAMES = 1
+        private const val ECHO_TAIL_MS = 80L
         private val SILENT_PCM_CHUNK = ByteArray(MicRecorder.CHUNK_BYTES)
         private const val OWNER_GRACE_WINDOW_MS = 12_000L
         private const val VERIFY_MIN_BYTES = 16_000 * 2 * 9 / 20 // ~0.45 s of 16 kHz mono PCM

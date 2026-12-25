@@ -806,6 +806,58 @@ class FileTools(private val context: Context) {
         else -> "application/octet-stream"
     }
 
+    // -------------------------------------------------------------------------
+    // DELETE FILE (Downloads/Jarvis folder)
+    // -------------------------------------------------------------------------
+
+    fun deleteFile(filename: String): JsonObject {
+        if (filename.isBlank()) {
+            return fail("invalid_arg", "Filename is required to delete.")
+        }
+
+        val targetDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            null // use MediaStore below
+        } else {
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Jarvis")
+        }
+
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME)
+            val cursor = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null, null)
+            cursor?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val name = c.getString(1).orEmpty()
+                    if (name.equals(filename, ignoreCase = true)) {
+                        resolver.delete(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString()), null, null)
+                        return ok("Deleted $filename from Downloads/Jarvis.")
+                    }
+                }
+            }
+            fail("file_not_found", "No file matching '$filename' found in Downloads/Jarvis.")
+        } else {
+            val file = targetDir?.let { f ->
+                f.listFiles()?.firstOrNull { it.name.equals(filename, ignoreCase = true) }
+            }
+            if (file != null && file.delete()) {
+                ok("Deleted $filename from Downloads/Jarvis.")
+            } else if (file != null) {
+                fail("delete_failed", "Could not delete $filename.")
+            } else {
+                fail("file_not_found", "No file matching '$filename' found in Downloads/Jarvis.")
+            }
+        }
+        return resolved
+    }
+
+    private fun ok(message: String): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", message)
+        }
+    }
+
     private fun buildZip(entries: Map<String, String>): ByteArray {
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->
