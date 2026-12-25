@@ -366,24 +366,46 @@ class DirectTools(private val context: Context) {
         }
 
         val contactMatches = resolveContactCandidates(query)
-        if (contactMatches.size > 1 && !userConfirmed) {
+        if (contactMatches.isEmpty()) {
+            // Last resort: treat the query itself as a raw phone number if it contains digits.
+            val rawNumber = query.takeIf { it.any(Char::isDigit) }
+            if (rawNumber != null) {
+                return placeCall(rawNumber, query)
+            }
+            return fail("contact_not_found", "No contact found matching '$query'.")
+        }
+
+        // Auto-select the top match (highest similarity) so "call Rahim" works immediately
+        // without a separate disambiguation step. Only ask the user when the top match is
+        // genuinely ambiguous (low confidence) and there are multiple candidates.
+        val topMatch = contactMatches.first()
+        val resolvedNumber: String
+        val resolvedName: String
+        if (contactMatches.size > 1 && topMatchSimilarity(contactMatches.first(), contactMatches.get(1)) < 0.70f && !userConfirmed) {
             val choices = contactMatches.take(4).joinToString(", ") { "${it.first} (${it.second.takeLast(4)})" }
             return fail(
                 "ambiguous_contact",
                 "Multiple contacts match '$query': $choices. Ask the user which one to call."
             )
+        } else {
+            resolvedName = topMatch.first
+            resolvedNumber = topMatch.second
         }
-        val resolvedNumber = contactMatches.firstOrNull()?.second ?: query.takeIf {
-            it.any(Char::isDigit)
-        } ?: return fail("contact_not_found", "No contact found matching '$query'.")
 
         val key = resolvedNumber.filter { it.isDigit() || it == '+' }
-        if (key !in calledContacts && !userConfirmed) {
-            return fail(
-                "needs_confirmation",
-                "Ask the user to confirm calling $query before passing user_confirmed=true."
-            )
-        }
+        calledContacts.add(key)
+
+        return placeCall(resolvedNumber, resolvedName)
+    }
+
+    /** Returns the name-similarity score between two contact candidates (caller must ensure both are non-null). */
+    private fun topMatchSimilarity(first: Pair<String, String>, second: Pair<String, String>): Float {
+        return com.jarvis.assistant.memory.TransliterationNormalizer.nameSimilarity(first.first, second.first)
+    }
+
+    /** Places the actual call once the contact is resolved — no extra confirmation prompt. */
+    private fun placeCall(resolvedNumber: String, resolvedName: String): JsonObject {
+        val key = resolvedNumber.filter { it.isDigit() || it == '+' }
         calledContacts.add(key)
 
         val hasCallPermission = ContextCompat.checkSelfPermission(
