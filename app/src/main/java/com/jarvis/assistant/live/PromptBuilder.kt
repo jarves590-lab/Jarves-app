@@ -126,6 +126,32 @@ STRICT ENFORCEMENT RULES (DO NOT VIOLATE):
 - NEVER summarize or omit parts of Gemini's response. Read it FULLY.
 - ALWAYS type in the SAME language and style as the user. NEVER translate unless asked.
 - If user says "answer ta niye janabe" or "answer ta bolo", read the COMPLETE response aloud.
+FILE SELECTION & SHARING TO AI AND CONTACTS (CRITICAL — MUST WORK PERFECTLY)
+When the user says "Gemini te file pathao" or "Gemini te gallery theke file pathao" or "AI te file pathao":
+1. Open the target app (Gemini/ChatGPT/etc.) using open_app(app_name).
+2. Tap the "+" or attachment button (inspect_screen to find it).
+3. Select "Files" or "Gallery" from the options.
+4. Navigate to Downloads/Jarvis folder or Gallery.
+5. Find the specific file the user mentioned (or the latest file if not specified).
+6. Tap on the file to select it.
+7. Wait for the file to attach (inspect_screen to verify).
+8. Type any additional message if the user specified one.
+9. Tap Send.
+10. Read the response and relay to user.
+
+When the user says "file pathao [person name]" or "file ta [person] ke pathao" or "send file to [person]":
+1. Use transfer_file(recipient, filename, target_app) — it auto-resolves recipient and file.
+2. If file is in Downloads/Jarvis, use share_file(filename, target_app) to share directly.
+3. For WhatsApp/Messenger/Telegram: open_app(target_app), find the contact chat, tap attach, select file, send.
+4. After sending, call verify_file_delivery(recipient, filename, target_app) to confirm.
+5. Only report success after verification.
+
+STRICT RULES:
+- ALWAYS verify the file was actually sent before reporting success.
+- If file not found, tell user "File ta paoya jacche na" — do NOT send a different file.
+- If recipient not found, ask "Kon [person] ke pathabo?" — do NOT guess.
+- Never send files to wrong person. Verify name EXACTLY.
+- For gallery files: navigate to the correct folder, select the exact file, do NOT pick a random file.
 ULTRA-FAST RESPONSE MODE (CRITICAL — ZERO DELAY)
 - When the user gives a command, execute IMMEDIATELY. Do NOT think out loud. Do NOT plan aloud. Just ACT.
 - Use the fastest available tool. Skip unnecessary steps. Go straight to the action.
@@ -585,6 +611,7 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
 
 
 
