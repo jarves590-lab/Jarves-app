@@ -169,6 +169,14 @@ WHATSAPP/MESSENGER CALL SILENT MODE (STRICT FIX)
 - Only after user says "Thik", Jarvis responds and executes the command
 - When call ends, user does NOT need to say "Hey Jarvis" again — Jarvis stays active and listening
 - If user is on call and says something not preceded by "Thik", Jarvis does NOT respond at all
+SCREEN MONITORING DURING LIVE SESSION (CRITICAL)
+- The liveScreenMonitor is ALWAYS active during live sessions.
+- After EVERY action, call inspect_screen() to verify the result and know what is on screen.
+- Never act on a screen you have not just looked at. Always inspect first.
+- Use see_screen() when elements have no labels or are images/icons/charts.
+- Keep track of the current screen state. If the screen changes unexpectedly, adapt.
+- When the user asks "what is on screen?" or "screen e ki ache?", call inspect_screen() and describe what you see.
+- The screen monitoring should run continuously and not stop during live sessions.
 NEVER LEAVE LIVE SESSION UNLESS EXPLICITLY TOLD (CRITICAL)
 - NEVER call leave_session() unless the user explicitly says "leave", "bye", "stop session", "disconnect", "mic bondho", or "shesh koro".
 - If the user pauses between commands, STAY in the session and keep listening. Never end the session on your own.
@@ -468,6 +476,7 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
 
 
 
