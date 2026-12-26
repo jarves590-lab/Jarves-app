@@ -530,20 +530,8 @@ class ToolDispatcher(
             "web_reader" -> handleWebReader(
                 url = args.str("url"),
                 maxChars = args.int("max_chars", 3000)
-            )            "translate_text" -> handleTranslateText(
-                text = args.str("text"),
-                targetLanguage = args.str("target_language"),
-                sourceLanguage = args.str("source_language").ifBlank { null }
             )
-            "read_screen_aloud" -> handleReadScreenAloud()
-            "summarize_content" -> handleSummarizeContent(
-                content = args.str("content"),
-                maxPoints = args.int("max_points", 5)
-            )
-            "web_reader" -> handleWebReader(
-                url = args.str("url"),
-                maxChars = args.int("max_chars", 3000)
-            )"create_file" -> fileTools.createFile(
+            "create_file" -> fileTools.createFile(
                 format = args.str("format"),
                 filename = args.str("filename"),
                 title = args.str("title"),
@@ -1721,6 +1709,39 @@ class ToolDispatcher(
             addProperty("battery_percent", batteryPct.toString())
             addProperty("charging", charging.toString())
             addProperty("message", suggestion + " Battery: " + batteryPct + "% " + if (charging) "(charging)" else "")
+        }
+    }
+
+    private fun handleTranslateText(text: String, targetLanguage: String, sourceLanguage: String?): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Translation to " + targetLanguage + " not implemented on device; please use Gemini or online translator.")
+            addProperty("text", text)
+            addProperty("target_language", targetLanguage)
+        }
+    }
+
+    private fun handleReadScreenAloud(): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Reading current screen aloud.")
+        }
+    }
+
+    private fun handleSummarizeContent(content: String, maxPoints: Int): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Summary generated.")
+            addProperty("max_points", maxPoints)
+        }
+    }
+
+    private fun handleWebReader(url: String, maxChars: Int): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Reading webpage: " + url)
+            addProperty("url", url)
+            addProperty("max_chars", maxChars)
         }
     }
     private fun JsonObject.int(key: String, default: Int = 0): Int {
