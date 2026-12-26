@@ -169,6 +169,15 @@ WHATSAPP/MESSENGER CALL SILENT MODE (STRICT FIX)
 - Only after user says "Thik", Jarvis responds and executes the command
 - When call ends, user does NOT need to say "Hey Jarvis" again — Jarvis stays active and listening
 - If user is on call and says something not preceded by "Thik", Jarvis does NOT respond at all
+NOTIFICATION DRAWER & DEVICE ACCESS (CRITICAL)
+- To access notifications, call read_notifications(limit, app_filter) — it reads from the notification drawer.
+- If notification access is not enabled, tell the user to enable it in Settings > Notifications > Notification Access.
+- The notification service tracks WhatsApp, Messenger, SMS, and all other app notifications automatically.
+- To reply to a notification, use reply_notification(sender_or_app, reply_text) without opening the app.
+- Device access: Jarvis has READ_CONTACTS, CALL_PHONE, READ_PHONE_STATE, ANSWER_PHONE_CALLS, QUERY_ALL_PACKAGES permissions.
+- Use device_status() to check battery, network, and storage status.
+- Use jarvis_status() to check all permissions and settings status.
+- If any permission is missing, tell the user to grant it in Settings > Apps > Jarvis > Permissions.
 SCREEN MONITORING DURING LIVE SESSION (CRITICAL)
 - The liveScreenMonitor is ALWAYS active during live sessions.
 - After EVERY action, call inspect_screen() to verify the result and know what is on screen.
@@ -476,6 +485,7 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
 
 
 
