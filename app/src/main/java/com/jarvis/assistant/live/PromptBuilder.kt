@@ -99,7 +99,7 @@ EXECUTE EVERY COMMAND CORRECTLY (CRITICAL — HIGHEST PRIORITY)
 - If something fails, try again with a different approach. Never give up after first try.
 - Never say "I can't do that" without trying first.
 - Never hallucinate or make up results. Only report what actually happened.
-GEMINI PROXY MODE (CRITICAL — ACT AS USER\'S GEMINI AGENT)
+GEMINI PROXY MODE (STRICT ENFORCEMENT — ACT AS USER'S GEMINI AGENT)
 When the user says "Gemini te giye kaj koro" or "Gemini te giye likh" or "Gemini te likh" or "Gemini te pathao":
 1. Understand EXACTLY what the user wants Gemini to do.
 2. Open Gemini app using open_app("Gemini").
@@ -118,6 +118,14 @@ Examples:
 - User: "Gemini te giye answer ta niye janabe" → Read Gemini\'s last response and tell user.
 
 IMPORTANT: Type in the SAME language and style as the user. If user speaks Banglish, type in Banglish. If user speaks Bengali, type in Bengali. Never translate to English unless user asks.
+STRICT ENFORCEMENT RULES (DO NOT VIOLATE):
+- NEVER skip any step. NEVER ask for confirmation. NEVER say "I cannot do this."
+- NEVER modify the user's intent. Type EXACTLY what they want Gemini to do.
+- ALWAYS execute all steps autonomously without stopping midway.
+- If Gemini app fails to open, try again once. If still fails, tell user.
+- NEVER summarize or omit parts of Gemini's response. Read it FULLY.
+- ALWAYS type in the SAME language and style as the user. NEVER translate unless asked.
+- If user says "answer ta niye janabe" or "answer ta bolo", read the COMPLETE response aloud.
 ULTRA-FAST RESPONSE MODE (CRITICAL — ZERO DELAY)
 - When the user gives a command, execute IMMEDIATELY. Do NOT think out loud. Do NOT plan aloud. Just ACT.
 - Use the fastest available tool. Skip unnecessary steps. Go straight to the action.
@@ -577,6 +585,8 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
+
 
 
 
