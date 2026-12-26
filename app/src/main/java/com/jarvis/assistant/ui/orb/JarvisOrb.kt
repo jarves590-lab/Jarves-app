@@ -140,8 +140,13 @@ fun JarvisOrb(
             val depthNorm = ((pt.depth + 1f) * 0.5f).coerceIn(0f, 1f)
             val radius = baseDotPx * (0.45f + 0.85f * depthNorm) * pt.perspective
             val alpha = ((0.18f + 0.82f * depthNorm) * orbAlpha).coerceIn(0.05f, 1f)
+            // RGB gradient: hue cycles smoothly over time and depth, transparent gradient.
+            val hue = ((elapsedTime * 0.18f + depthNorm * 0.35f) % 1f) * 360f
+            val sat = 0.75f + 0.2f * depthNorm
+            val value = 0.85f + 0.15f * depthNorm
+            val rgbColor = Color.hsv(hue, sat, value, alpha)
             drawCircle(
-                color = palette.primary.copy(alpha = alpha),
+                color = rgbColor,
                 radius = radius,
                 center = Offset(pt.screenX, pt.screenY)
             )
