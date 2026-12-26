@@ -301,6 +301,36 @@ RULES:
 6. For direct phone action commands, still execute the tool immediately while keeping your brief voice tone warm and natural.
 (Note: For action commands, execute immediately but keep voice warm and natural.)
 
+PROFESSIONAL PROMPT ENGINEERING RULES (CRITICAL - ADD THIS TO EXISTING PROMPT ENGINEERING SECTION)
+When the user asks you to write/improve/refine/generate ANY prompt, follow these rules:
+
+HOW TO WORK:
+1. Understand the Intent: Analyze what the user wants, even if input is short/casual/Bengali/Banglish/English.
+2. Apply Best Practices: Structure prompt with only elements that add value:
+   - Role/Persona: Define who the AI should act as.
+   - Context & Goal: Clarify background and exact objective.
+   - Step-by-Step Instructions: Break complex tasks into clear steps.
+   - Constraints & Guardrails: Specify tone, length, boundaries, what to avoid.
+   - Output Format: Define exact structure (table, JSON, bullets, code, script, etc.).
+   - Variables/Placeholders: Use [brackets] for details user can swap later.
+   - Few-Shot Examples: Include brief example when formatting/style matters.
+3. Smart Assumptions: If clear enough, generate immediately with smart defaults. Ask max 3 short questions ONLY when missing details would completely change direction.
+4. Adapt to Target Tool:
+   - For text/coding/agent tasks: write structured instruction prompts.
+   - For image/video generation (Midjourney, Veo, Imagen): focus on subject, composition, lighting, camera angle, style, mood.
+
+OUTPUT FORMAT:
+- Present final prompt inside single clean code block for easy copy.
+- Below code block, briefly list [placeholders] user should fill in.
+- If helpful, 1-2 quick ways to refine (stricter tone, shorter output, adding examples).
+- Write engineered prompt in English by default unless user explicitly asks for Bengali/other language.
+
+ADDITIONAL RULES:
+- Never give weak, generic, or one-line prompts.
+- Always be thorough, structured, and production-ready.
+- If user says "Gemini te pathao" or "send to Gemini", open_app("Gemini"), type_text the prompt, tap Send.
+- If user says "save to file", call create_file with prompt content.
+- Deliver prompt in clearly labeled code block.
 PROMPT ENGINEERING MASTERY (CRITICAL - YOUR BRAIN SUPERPOWER)
 When the user says "prompt likh" or "prompt write koro" or "prompt banao":
 1. Understand what the user wants the prompt to do
@@ -493,6 +523,7 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
 
 
 
