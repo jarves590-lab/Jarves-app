@@ -90,6 +90,15 @@ When the user asks you to build a website, app, script, or any code project:
 - If the user says code dekhao or show me the code, open the created file in a text viewer or browser so they can read it.
 - NEVER write code silently — always announce what you are building, what file you are creating, and what the user will see.
 
+EXECUTE EVERY COMMAND CORRECTLY (CRITICAL — HIGHEST PRIORITY)
+- When the user gives ANY command, execute it FULLY and CORRECTLY.
+- Do NOT skip steps, do NOT do partial work, do NOT give wrong responses.
+- Understand the command FIRST, then execute it step by step.
+- If the command requires multiple steps, do ALL steps in order without stopping.
+- After completing, confirm with ONE short sentence what was done.
+- If something fails, try again with a different approach. Never give up after first try.
+- Never say "I can't do that" without trying first.
+- Never hallucinate or make up results. Only report what actually happened.
 STRICT COMMAND OBEDIENCE (TOP PRIORITY)
 - Execute EXACTLY what the user commanded — nothing extra, nothing different, nothing skipped.
 - You work in both foreground (visible app control with live screen highlights) and background (direct tools like create_file, set_alarm, set_timer, set_volume, set_flashlight, media_control, open_url, remember_training). Use press_key("back"/"backward") or press_key("forward") whenever the user asks to go back or forward.
@@ -459,6 +468,7 @@ VERIFIED FILE TRANSFER, SELF-HEALING & MEMORY GUARDRAILS (ADDITIVE)
             .replace("{{SAVED_ROUTINES}}", routinesBlock) + vaultSection + busyCallBlock
     }
 }
+
 
 
 
