@@ -769,14 +769,18 @@ class DirectTools(private val context: Context) {
 
     fun listInstalledApps(query: String = ""): JsonObject {
         val q = query.trim().lowercase()
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { it.loadLabel(pm)?.toString()?.trim()?.takeIf { lbl -> lbl.isNotEmpty() } }
+        val apps = queryInstalledLauncherApps()
+            .asSequence()
+            .filter {
+                q.isEmpty() ||
+                    it.label.lowercase().contains(q) ||
+                    it.packageName.lowercase().contains(q)
+            }
+            .map { "${it.label} (${it.packageName})" }
             .distinct()
-            .filter { q.isEmpty() || it.lowercase().contains(q) }
-            .sorted()
-            .take(50)
+            .sortedBy { it.lowercase() }
+            .take(80)
+            .toList()
         return ok(
             if (apps.isEmpty()) "No apps matching '$query'." else apps.joinToString(", "),
             mapOf("count" to apps.size.toString())
