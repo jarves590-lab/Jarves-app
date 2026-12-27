@@ -95,7 +95,8 @@ class ToolDispatcher(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
             "open_app", "open_url", "navigate_to", "call_contact", "device_setting",
             "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action",
-            "send_email", "open_gmail", "append_row_to_spreadsheet"
+            "send_email", "open_gmail", "append_row_to_spreadsheet",
+            "list_jarvis_files", "read_spreadsheet_file", "pick_file"
         )
     }
 
@@ -289,6 +290,9 @@ class ToolDispatcher(
             "send_email" -> "sending email"
             "open_gmail" -> "opening gmail"
             "append_row_to_spreadsheet" -> "appending spreadsheet row"
+            "list_jarvis_files" -> "listing jarvis files"
+            "read_spreadsheet_file" -> "reading spreadsheet"
+            "pick_file" -> "opening file picker"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
         }
         val color = when (name) {
@@ -499,6 +503,9 @@ class ToolDispatcher(
                     row = firstRow
                 )
             }
+            "list_jarvis_files" -> fileTools.listJarvisFiles()
+            "read_spreadsheet_file" -> fileTools.readSpreadsheetFile(args.str("filename"))
+            "pick_file" -> fileTools.pickFile()
             "device_setting" -> {
                 clearPinnedTargetApp()
                 directTools.openDeviceSetting(

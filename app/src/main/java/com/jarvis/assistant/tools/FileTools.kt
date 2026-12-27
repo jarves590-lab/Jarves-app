@@ -199,6 +199,104 @@ class FileTools(private val context: Context) {
     }
 
     // -------------------------------------------------------------------------
+    // LIST JARVIS FILES (Downloads/Jarvis folder)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Lists all files in the Downloads/Jarvis folder so the user can see
+     * which spreadsheets, PDFs, CSVs, etc. are saved locally.
+     */
+    fun listJarvisFiles(): JsonObject {
+        val dir = jarvisDownloadsDir()
+        val files = dir.listFiles()
+            ?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { f ->
+                mapOf(
+                    "name" to f.name,
+                    "path" to f.absolutePath,
+                    "size_bytes" to f.length().toString(),
+                    "modified" to SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(f.lastModified()))
+                )
+            } ?: emptyList()
+
+        val message = if (files.isEmpty()) {
+            "No files found in Downloads/Jarvis folder yet."
+        } else {
+            "Found ${files.size} file(s) in Downloads/Jarvis:"
+        }
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", message)
+            addProperty("count", files.size)
+            add("files", com.google.gson.Gson().toJsonTree(files))
+        }
+    }
+
+    /**
+     * Reads and returns the content of a spreadsheet file (CSV or XLSX-text)
+     * from Downloads/Jarvis folder so the user can see what data has been inputted.
+     *
+     * [filename] = file name (e.g., "email_log.csv")
+     */
+    fun readSpreadsheetFile(filename: String): JsonObject {
+        if (filename.isBlank()) {
+            return fail("invalid_arg", "Filename is required.")
+        }
+
+        val targetFile = File(jarvisDownloadsDir(), filename)
+        if (!targetFile.exists()) {
+            return fail("file_not_found", "No file named '$filename' found in Downloads/Jarvis.")
+        }
+
+        val content = try {
+            targetFile.readText(StandardCharsets.UTF_8)
+        } catch (t: Throwable) {
+            return fail("read_failed", "Could not read file: ${t.message ?: "unknown error"}")
+        }
+
+        val lines = content.lines().filter { it.isNotEmpty() }
+        val header = if (lines.isNotEmpty()) lines.first() else ""
+        val rowCount = if (lines.isNotEmpty()) lines.size - 1 else 0
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Content of $filename ($rowCount data row(s))")
+            addProperty("filename", filename)
+            addProperty("path", targetFile.absolutePath)
+            addProperty("format", if (filename.lowercase().endsWith(".xlsx")) "xlsx-text" else "csv")
+            addProperty("header", header)
+            addProperty("row_count", rowCount.toString())
+            addProperty("content", content)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // FILE PICKER (open system file chooser so user can select/add any file)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Opens the system file picker so the user can select/add any file from their device.
+     * Returns the chosen file path(s) so the user (or Jarvis) can proceed with the file.
+     */
+    fun pickFile(): JsonObject {
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Select a file to add")
+        return runCatching {
+            launchCtx.startActivity(chooser)
+            ok("File picker opened. Select a file to add/upload.")
+        }.getOrElse {
+            fail("picker_failed", "Could not open file picker.")
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // PDF Generator (Android PdfDocument + StaticLayout, full Unicode support)
     // -------------------------------------------------------------------------
 

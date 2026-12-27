@@ -860,6 +860,67 @@ object ToolDeclarations {
                 }
                 add("parameters", params)
             }
+
+            add(
+                decl(
+                    "send_email",
+                    "Send a polished professional email with proper grammar, punctuation & language matching. Auto-detects Banglish/English/Bengali and polishes without changing meaning or names. [recipient] = email address, [subject] = email subject, [body] = email body text.",
+                    props = mapOf(
+                        "recipient" to prop("string", "Recipient email address"),
+                        "subject" to prop("string", "Email subject line"),
+                        "body" to prop("string", "Email body text (the exact message content the user specified)")
+                    ),
+                    required = listOf("recipient", "subject", "body")
+                )
+            )
+
+            add(
+                decl(
+                    "open_gmail",
+                    "Open Gmail so the user can check their inbox for new emails.",
+                    props = emptyMap()
+                )
+            )
+
+            add(
+                decl(
+                    "append_row_to_spreadsheet",
+                    "Append a row of data to an existing spreadsheet file (CSV or XLSX) in Downloads/Jarvis folder. Creates the file if missing.",
+                    props = mapOf(
+                        "filename" to prop("string", "Spreadsheet filename, e.g. email_log.csv"),
+                        "headers" to prop("string", "Column headers when creating a new file (comma-separated)"),
+                        "row" to prop("string", "Data row values matching headers (comma-separated)")
+                    ),
+                    required = listOf("filename", "row")
+                )
+            )
+
+            add(
+                decl(
+                    "list_jarvis_files",
+                    "List all files saved in Downloads/Jarvis folder so the user can see their spreadsheets, PDFs, CSVs, etc.",
+                    props = emptyMap()
+                )
+            )
+
+            add(
+                decl(
+                    "read_spreadsheet_file",
+                    "Read and show the content of a saved spreadsheet file (CSV/XLSX) from Downloads/Jarvis so the user can verify their input data.",
+                    props = mapOf(
+                        "filename" to prop("string", "Filename to read, e.g. email_log.csv")
+                    ),
+                    required = listOf("filename")
+                )
+            )
+
+            add(
+                decl(
+                    "pick_file",
+                    "Open the system file picker so the user can select/add any file from their device. Returns the chosen file path.",
+                    props = emptyMap()
+                )
+            )
         }
     }
 
@@ -889,40 +950,6 @@ object ToolDeclarations {
             add("items", itemSchema)
         }
     }
-
-    add(
-        decl(
-            "send_email",
-            "Send a polished professional email with proper grammar, punctuation & language matching. Auto-detects Banglish/English/Bengali and polishes without changing meaning or names. [recipient] = email address, [subject] = email subject, [body] = email body text.",
-            props = mapOf(
-                "recipient" to prop("string", "Recipient email address"),
-                "subject" to prop("string", "Email subject line"),
-                "body" to prop("string", "Email body text (the exact message content the user specified)")
-            ),
-            required = listOf("recipient", "subject", "body")
-        )
-    )
-
-    add(
-        decl(
-            "open_gmail",
-            "Open Gmail so the user can check their inbox for new emails.",
-            props = emptyMap()
-        )
-    )
-
-    add(
-        decl(
-            "append_row_to_spreadsheet",
-            "Append a row of data to an existing spreadsheet file (CSV or XLSX) in Downloads/Jarvis folder. Creates the file if missing.",
-            props = mapOf(
-                "filename" to prop("string", "Spreadsheet filename, e.g. email_log.csv"),
-                "headers" to prop("string", "Column headers when creating a new file (comma-separated)"),
-                "row" to prop("string", "Data row values matching headers (comma-separated)")
-            ),
-            required = listOf("filename", "row")
-        )
-    )
 }
 
 
