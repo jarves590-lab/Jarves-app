@@ -1150,6 +1150,33 @@ class DirectTools(private val context: Context) {
         }
     }
 
+    /**
+     * Opens the default email app / Gmail so the user can check their inbox.
+     */
+    fun openGmail(): JsonObject {
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
+        val gmailIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://mail.google.com/mail/u/0/#inbox"))
+            .apply {
+                setPackage("com.google.android.gm")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        return runCatching {
+            launchCtx.startActivity(gmailIntent)
+            ok("Gmail opened. Check your inbox.")
+        }.getOrElse {
+            // Fallback: open email settings / default email handler
+            val fallbackIntent = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_APP_EMAIL)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                launchCtx.startActivity(fallbackIntent)
+                ok("Email app opened.")
+            }.getOrElse {
+                fail("email_open_failed", "Could not open Gmail or default email app.")
+            }
+        }
+    }
+
     private fun fail(error: String, hint: String): JsonObject {
         return JsonObject().apply {
             addProperty("ok", false)

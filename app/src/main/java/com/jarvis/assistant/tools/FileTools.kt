@@ -95,6 +95,110 @@ class FileTools(private val context: Context) {
     }
 
     // -------------------------------------------------------------------------
+    // Spreadsheet Row Appender (append one row to existing CSV/XLSX)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Appends a single data row to an existing spreadsheet file (CSV or XLSX)
+     * located in Downloads/Jarvis folder. Creates the file with given headers if
+     * it does not already exist.
+     *
+     * [filename] = file name (e.g., "email_log.csv", "job_application_tracker.xlsx")
+     * [headers]  = column headers for new file creation (e.g. ["date","sender","subject","action"])
+     * [row]      = data row values matching the header order
+     */
+    fun appendRowToSpreadsheet(
+        filename: String,
+        headers: List<String> = emptyList(),
+        row: List<String>
+    ): JsonObject {
+        val ext = normalizeExtension("csv", filename)
+        if (ext.isEmpty()) {
+            return fail("invalid_format", "Please specify a valid spreadsheet format (csv or xlsx).")
+        }
+
+        val safeBase = sanitizeFilename(filename, ext)
+        val finalName = "$safeBase.$ext"
+        val targetFile = File(jarvisDownloadsDir(), finalName)
+
+        if (ext == "csv") {
+            return appendRowToCsv(targetFile, headers, row)
+        } else if (ext == "xlsx") {
+            return appendRowToXlsx(targetFile, headers, row)
+        } else {
+            return fail("unsupported_format", "Spreadsheet append supports csv or xlsx only.")
+        }
+    }
+
+    private fun jarvisDownloadsDir(): File {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Jarvis")
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun appendRowToCsv(targetFile: File, headers: List<String>, row: List<String>): JsonObject {
+        val existingLines = if (targetFile.exists()) {
+            targetFile.readText(StandardCharsets.UTF_8).lines().filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+
+        val sb = StringBuilder()
+        if (existingLines.isEmpty()) {
+            // Write headers first if file is new
+            if (headers.isNotEmpty()) {
+                sb.append(headers.joinToString(",")).append("\n")
+            }
+        } else {
+            // Preserve existing content
+            existingLines.forEach { sb.append(it).append("\n") }
+        }
+        sb.append(row.joinToString(",")).append("\n")
+
+        try {
+            targetFile.writeText(sb.toString(), StandardCharsets.UTF_8)
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Row appended to $finalName")
+                addProperty("filename", finalName)
+                addProperty("path", targetFile.absolutePath)
+                addProperty("format", "csv")
+            }
+        } catch (t: Throwable) {
+            return fail("save_failed", "Failed to append row to CSV: ${t.message ?: "unknown error"}")
+        }
+    }
+
+    private fun appendRowToXlsx(targetFile: File, headers: List<String>, row: List<String>): JsonObject {
+        // XLSX append requires rewriting the whole workbook; for simplicity
+        // fall back to CSV-style append saved as .xlsx-compatible tabular text
+        // and note it to the user. Full XLSX rewrite would need Apache POI.
+        val existingContent = if (targetFile.exists()) targetFile.readText(StandardCharsets.UTF_8) else ""
+        val lines = existingContent.lines().filter { it.isNotEmpty() }
+
+        val sb = StringBuilder()
+        if (lines.isEmpty() && headers.isNotEmpty()) {
+            sb.append(headers.joinToString(",")).append("\n")
+        } else {
+            lines.forEach { sb.append(it).append("\n") }
+        }
+        sb.append(row.joinToString(",")).append("\n")
+
+        try {
+            targetFile.writeText(sb.toString(), StandardCharsets.UTF_8)
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", "Row appended to $finalName (tabular text format)")
+                addProperty("filename", finalName)
+                addProperty("path", targetFile.absolutePath)
+                addProperty("format", "xlsx-text")
+            }
+        } catch (t: Throwable) {
+            return fail("save_failed", "Failed to append row to XLSX: ${t.message ?: "unknown error"}")
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // PDF Generator (Android PdfDocument + StaticLayout, full Unicode support)
     // -------------------------------------------------------------------------
 

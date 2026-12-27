@@ -95,7 +95,7 @@ class ToolDispatcher(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
             "open_app", "open_url", "navigate_to", "call_contact", "device_setting",
             "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action",
-            "send_email"
+            "send_email", "open_gmail", "append_row_to_spreadsheet"
         )
     }
 
@@ -287,6 +287,8 @@ class ToolDispatcher(
             "generate_video" -> "generating Nano Banana Pro video"
             "task_done" -> "done"
             "send_email" -> "sending email"
+            "open_gmail" -> "opening gmail"
+            "append_row_to_spreadsheet" -> "appending spreadsheet row"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
         }
         val color = when (name) {
@@ -485,6 +487,16 @@ class ToolDispatcher(
                 directTools.navigateTo(
                     destination = args.str("destination"),
                     mode = args.str("mode", "driving")
+                )
+            }
+            "open_gmail" -> directTools.openGmail()
+            "append_row_to_spreadsheet" -> {
+                val rows = com.jarvis.assistant.tools.FileTools.parseStringRows(args.arr("row"))
+                val firstRow = if (rows.isEmpty()) emptyList<String>() else rows[0]
+                fileTools.appendRowToSpreadsheet(
+                    filename = args.str("filename"),
+                    headers = com.jarvis.assistant.tools.FileTools.parseStringList(args.arr("headers")),
+                    row = firstRow
                 )
             }
             "device_setting" -> {

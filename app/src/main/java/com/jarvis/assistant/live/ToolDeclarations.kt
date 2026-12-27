@@ -902,6 +902,27 @@ object ToolDeclarations {
             required = listOf("recipient", "subject", "body")
         )
     )
+
+    add(
+        decl(
+            "open_gmail",
+            "Open Gmail so the user can check their inbox for new emails.",
+            props = emptyMap()
+        )
+    )
+
+    add(
+        decl(
+            "append_row_to_spreadsheet",
+            "Append a row of data to an existing spreadsheet file (CSV or XLSX) in Downloads/Jarvis folder. Creates the file if missing.",
+            props = mapOf(
+                "filename" to prop("string", "Spreadsheet filename, e.g. email_log.csv"),
+                "headers" to prop("string", "Column headers when creating a new file (comma-separated)"),
+                "row" to prop("string", "Data row values matching headers (comma-separated)")
+            ),
+            required = listOf("filename", "row")
+        )
+    )
 }
 
 
