@@ -252,6 +252,62 @@ class DirectTools(private val context: Context) {
         }
     }
 
+    /**
+     * Immediately starts turn-by-turn directions/navigation from the user's current location
+     * to [destination] in Google Maps (with web fallback if Maps is unavailable).
+     */
+    fun navigateTo(destination: String, mode: String = "driving"): JsonObject {
+        val dest = destination.trim()
+        if (dest.isEmpty()) return fail("invalid_arg", "destination is required.")
+
+        val normalizedMode = mode.trim().lowercase()
+        val (navCode, webMode) = when (normalizedMode) {
+            "walk", "walking", "foot", "heten", "hete" -> "w" to "walking"
+            "bike", "bicycle", "bicycling", "cycle" -> "b" to "bicycling"
+            "motorcycle", "two_wheeler", "scooter", "moto" -> "l" to "driving"
+            "transit", "bus", "train", "metro" -> "" to "transit"
+            else -> "d" to "driving"
+        }
+
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
+        val encodedDest = Uri.encode(dest)
+
+        if (navCode.isNotEmpty()) {
+            val mapsIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("google.navigation:q=$encodedDest&mode=$navCode")
+            ).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val started = runCatching {
+                launchCtx.startActivity(mapsIntent)
+                true
+            }.getOrDefault(false)
+            if (started) {
+                return ok(
+                    "Started navigation to $dest ($webMode).",
+                    mapOf("destination" to dest, "mode" to webMode, "via" to "google_maps_navigation")
+                )
+            }
+        }
+
+        // Fallback: open Google Maps directions URL (works for transit and devices without google.navigation handler).
+        val dirUrl = "https://www.google.com/maps/dir/?api=1&destination=$encodedDest&travelmode=$webMode"
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(dirUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            launchCtx.startActivity(fallbackIntent)
+            ok(
+                "Opened directions to $dest ($webMode).",
+                mapOf("destination" to dest, "mode" to webMode, "via" to "maps_directions_url")
+            )
+        }.getOrElse {
+            fail("navigation_failed", it.message ?: "Could not start navigation to '$dest'.")
+        }
+    }
+
     fun mediaControl(action: String): JsonObject {
         val keyCode = when (action.lowercase().trim()) {
             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY

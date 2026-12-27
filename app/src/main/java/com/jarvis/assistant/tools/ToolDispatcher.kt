@@ -93,7 +93,7 @@ class ToolDispatcher(
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
-            "open_app", "open_url", "call_contact", "device_setting",
+            "open_app", "open_url", "navigate_to", "call_contact", "device_setting",
             "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action"
         )
     }
@@ -226,6 +226,7 @@ class ToolDispatcher(
         val label = when (name) {
             "open_app" -> "open: ${args.str("app_name")}"
             "open_url" -> "open url"
+            "navigate_to" -> "navigating to ${args.str("destination")}"
             "press_key" -> "key: ${args.str("key")}"
             "wait" -> "waiting..."
             "create_file" -> "creating ${args.str("format").uppercase()}: ${args.str("filename")}"
@@ -288,7 +289,7 @@ class ToolDispatcher(
         }
         val color = when (name) {
             "create_file", "task_done", "remember_training" -> Color.rgb(105, 240, 174)
-            "open_app", "open_url", "call_contact" -> Color.rgb(0, 229, 255)
+            "open_app", "open_url", "navigate_to", "call_contact" -> Color.rgb(0, 229, 255)
             else -> Color.rgb(179, 136, 255)
         }
         showActionPill(label, color)
@@ -477,6 +478,13 @@ class ToolDispatcher(
                 direction = if (args.has("direction") && !args.get("direction").isJsonNull) args.str("direction") else null
             )
             "set_flashlight" -> directTools.setFlashlight(args.bool("on", false))
+            "navigate_to" -> {
+                clearPinnedTargetApp()
+                directTools.navigateTo(
+                    destination = args.str("destination"),
+                    mode = args.str("mode", "driving")
+                )
+            }
             "device_setting" -> {
                 clearPinnedTargetApp()
                 directTools.openDeviceSetting(

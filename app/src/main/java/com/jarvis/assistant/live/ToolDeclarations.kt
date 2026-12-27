@@ -822,6 +822,18 @@ object ToolDeclarations {
                     )
                 )
             )
+
+            add(
+                decl(
+                    "navigate_to",
+                    "Directly start Google Maps turn-by-turn directions/navigation from the user's current location to any destination place, address, or landmark.",
+                    props = mapOf(
+                        "destination" to prop("string", "Exact destination place, area, address, or landmark spoken by the user"),
+                        "mode" to prop("string", "Travel mode", listOf("driving", "walking", "bicycling", "motorcycle", "transit"))
+                    ),
+                    required = listOf("destination")
+                )
+            )
         }
     }
 
