@@ -96,7 +96,8 @@ class ToolDispatcher(
             "open_app", "open_url", "navigate_to", "call_contact", "device_setting",
             "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action",
             "send_email", "open_gmail", "append_row_to_spreadsheet",
-            "list_jarvis_files", "read_spreadsheet_file", "pick_file"
+            "list_jarvis_files", "read_spreadsheet_file", "pick_file",
+            "start_screen_monitor", "stop_screen_monitor", "read_screen_state", "capture_screen_frame"
         )
     }
 
@@ -506,6 +507,10 @@ class ToolDispatcher(
             "list_jarvis_files" -> fileTools.listJarvisFiles()
             "read_spreadsheet_file" -> fileTools.readSpreadsheetFile(args.str("filename"))
             "pick_file" -> fileTools.pickFile()
+            "start_screen_monitor" -> startScreenMonitor()
+            "stop_screen_monitor" -> stopScreenMonitor()
+            "read_screen_state" -> readScreenState()
+            "capture_screen_frame" -> captureScreenFrame()
             "device_setting" -> {
                 clearPinnedTargetApp()
                 directTools.openDeviceSetting(
@@ -1057,6 +1062,78 @@ class ToolDispatcher(
             }
         }
         return fail("no_active_call", "No active or ringing call end button found.")
+    }
+
+    // -------------------------------------------------------------------------
+    // CONTINUOUS SCREEN MONITORING
+    // -------------------------------------------------------------------------
+
+    private fun startScreenMonitor(): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+        if (svc == null) {
+            return fail("accessibility_disabled", "Enable phone control/accessibility in Settings first.")
+        }
+        if (svc.liveScreenMonitor == null) {
+            return fail("monitor_not_ready", "Live screen monitor not initialized.")
+        }
+        svc.liveScreenMonitor?.forceRefreshNow()
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Screen monitoring started. Jarvis will continuously track screen changes.")
+            addProperty("package", svc.currentPackageName)
+            addProperty("last_change_ms", svc.lastScreenChangeMs)
+        }
+    }
+
+    private fun stopScreenMonitor(): JsonObject {
+        val svc = JarvisAccessibilityService.instance
+        if (svc == null || svc.liveScreenMonitor == null) {
+            return fail("accessibility_disabled", "Accessibility service not available.")
+        }
+        svc.liveScreenMonitor?.stopVisualFeed()
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Screen monitoring stopped.")
+        }
+    }
+
+    private fun readScreenState(): JsonObject {
+        val svc = JarvisAccessibilityService.instance ?: return fail("accessibility_disabled", "Accessibility service not available.")
+        val monitor = svc.liveScreenMonitor ?: return fail("monitor_not_ready", "Live screen monitor not initialized.")
+        val state = monitor.latestState()
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("package", state.packageName)
+            addProperty("title", state.activityOrTitle)
+            addProperty("tree_hash", state.treeHash)
+            addProperty("timestamp_ms", state.timestampMs)
+            addProperty("has_dialog", state.hasDialogOrPopup)
+            addProperty("has_permission_prompt", state.hasPermissionPrompt)
+            addProperty("has_spinner", state.hasSpinner)
+            addProperty("has_error_toast", state.hasErrorToast)
+            addProperty("keyboard_open", state.keyboardOpen)
+            addProperty("visible_labels", state.visibleLabels.joinToString(", "))
+        }
+    }
+
+    private fun captureScreenFrame(): JsonObject {
+        val svc = JarvisAccessibilityService.instance ?: return fail("accessibility_disabled", "Accessibility service not available.")
+        val callback = java.util.concurrent.atomic.AtomicReference<JsonObject>()
+        svc.captureScreenshotBase64 { b64 ->
+            if (b64 == null) {
+                callback.set(fail("capture_failed", "Could not capture screenshot frame."))
+            } else {
+                callback.set(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", "Screen frame captured.")
+                    addProperty("frame_base64", b64)
+                })
+            }
+        }
+        return callback.get() ?: JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("message", "Frame capture in progress.")
+        }
     }
 
     private fun handleReadNotifications(limit: Int, filter: String?): JsonObject {

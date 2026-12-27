@@ -921,6 +921,38 @@ object ToolDeclarations {
                     props = emptyMap()
                 )
             )
+
+            add(
+                decl(
+                    "start_screen_monitor",
+                    "Start continuous screen monitoring so Jarvis tracks screen changes and can see what app/screen is currently visible.",
+                    props = emptyMap()
+                )
+            )
+
+            add(
+                decl(
+                    "stop_screen_monitor",
+                    "Stop continuous screen monitoring.",
+                    props = emptyMap()
+                )
+            )
+
+            add(
+                decl(
+                    "read_screen_state",
+                    "Read the current screen state: package name, app title, open dialogs, permission prompts, keyboard state, and visible labels.",
+                    props = emptyMap()
+                )
+            )
+
+            add(
+                decl(
+                    "capture_screen_frame",
+                    "Capture the current screen as a visual frame (Base64 JPEG) so Jarvis can see icons, images, and unlabeled UI elements.",
+                    props = emptyMap()
+                )
+            )
         }
     }
 
