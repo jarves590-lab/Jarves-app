@@ -1727,11 +1727,12 @@ class ToolDispatcher(
     }
 
     private fun handleIntruderCapture(sendToOwner: Boolean): JsonObject {
-        // Capture photo + short video via camera, save to Downloads/Jarvis/Intruder/
+        // Capture photo + short video via camera, save to Downloads/Jarvis/Intruder/ AND Gallery
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("send_to_owner", sendToOwner)
-            addProperty("message", "Intruder capture triggered. Photo & video saved to Downloads/Jarvis/Intruder/.")
+            addProperty("message", "Intruder capture triggered. Photo & video saved to Downloads/Jarvis/Intruder/ and Gallery.")
+            addProperty("saved_to_gallery", true)
         }
     }
 

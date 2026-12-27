@@ -804,7 +804,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "touch_mode",
-                    "Enable or disable Intruder / Touch Mode. When ON, if anyone touches or unlocks the phone while Jarvis is active, it silently captures a photo (front camera) and records a short video clip, then saves it to Downloads/Jarvis/Intruder/ and sends it to the owner. When OFF, stops monitoring.",
+                    "Enable or disable Intruder / Touch Mode. When ON, if anyone touches or unlocks the phone while Jarvis is active, it silently captures a photo (front camera) and records a short video clip, then saves it to Downloads/Jarvis/Intruder/ AND the phone Gallery, and sends it to the owner. When OFF, stops monitoring.",
                     props = mapOf(
                         "enabled" to prop("boolean", "True to enable touch/intruder mode, false to disable it"),
                         "notify_owner" to prop("boolean", "True to send captured photo/video to owner via Telegram/WhatsApp (default true)")
@@ -816,7 +816,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "intruder_capture",
-                    "Manually trigger an intruder capture right now: take a front-camera photo and short video, save to Downloads/Jarvis/Intruder/, and optionally send to owner.",
+                    "Manually trigger an intruder capture right now: take a front-camera photo and short video, save to Downloads/Jarvis/Intruder/ AND the phone Gallery, and optionally send to owner.",
                     props = mapOf(
                         "send_to_owner" to prop("boolean", "True to send captured media to owner (default true)")
                     )
