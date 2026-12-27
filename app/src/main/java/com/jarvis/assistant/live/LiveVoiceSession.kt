@@ -261,9 +261,34 @@ class LiveVoiceSession(
         pendingVoiceReconnect.set(true)
     }
 
+    @Volatile
+    private var quietPaused = false
+
     fun mutePlayback() {
         pcmPlayer.setMuted(true)
     }
+
+    /**
+     * Puts Jarvis into quiet/friend mode WITHOUT disconnecting the live WebSocket session.
+     * Mic and connection stay alive so saying "Jarvis" or "kotha bolo" resumes immediately.
+     */
+    fun setQuietPaused(paused: Boolean) {
+        quietPaused = paused
+        if (paused) {
+            wakeAckJob?.cancel()
+            awaitingResponseSinceMs = 0L
+            pcmPlayer.interrupt()
+            pcmPlayer.setMuted(true)
+            updateState(OrbState.STANDBY)
+            logEvent("QUIET_PAUSE: staying connected, playback muted")
+        } else {
+            pcmPlayer.setMuted(inSilentUserCallMode)
+            updateState(OrbState.LISTENING)
+            logEvent("QUIET_RESUME: live session resumed without reconnect")
+        }
+    }
+
+    fun isQuietPaused(): Boolean = quietPaused
 
     fun isSilentInCallSession(): Boolean = inSilentUserCallMode
     fun getLastTurnLatencyMs(): Long = lastTurnLatencyMs
@@ -349,7 +374,7 @@ class LiveVoiceSession(
                 }
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {
-                    if (!active.get() || pcmBytes.size < 2) return
+                    if (!active.get() || pcmBytes.size < 2 || quietPaused) return
                     val now = SystemClock.elapsedRealtime()
                     lastServerEventMs = now
                     if (awaitingResponseSinceMs != 0L) {
@@ -426,6 +451,19 @@ class LiveVoiceSession(
                         .replace(Regex("\\s+"), " ")
                         .trim()
                     val isWakeOnly = normalized in setOf("hey jarvis", "ok jarvis", "jarvis", "hi jarvis", "hello jarvis")
+                    val isResumePhrase = isWakeOnly ||
+                        normalized.contains("jarvis") ||
+                        normalized.contains("kotha bolo") ||
+                        normalized.contains("abar bolo") ||
+                        normalized.contains("resume") ||
+                        normalized.contains("wake up")
+                    if (quietPaused) {
+                        if (isResumePhrase) {
+                            setQuietPaused(false)
+                        } else {
+                            return
+                        }
+                    }
                     if (isWakeOnly && !inSilentUserCallMode) {
                         logEvent("WAKE_WORD_HIT (active session): '$normalized'")
                         wakeAckJob?.cancel()
@@ -507,6 +545,10 @@ class LiveVoiceSession(
     }
 
     private fun handleToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
+        if (quietPaused) {
+            val allowedWhilePaused = calls.filter { it.name == "leave_session" || it.name == "pause_jarvis" }
+            if (allowedWhilePaused.isEmpty()) return
+        }
         awaitingResponseSinceMs = 0L
         wakeAckJob?.cancel()
         lastServerEventMs = SystemClock.elapsedRealtime()

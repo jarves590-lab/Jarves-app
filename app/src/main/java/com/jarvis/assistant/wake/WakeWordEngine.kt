@@ -155,9 +155,13 @@ class WakeWordEngine(
                     }
 
                     ringBuffer.append(buffer, read)
-                    // Ignore partialResult completely; only fire on finalized exact matches.
-                    if (rec.acceptWaveForm(buffer, read)) {
-                        val text = extractText(rec.result)
+                    val finalized = rec.acceptWaveForm(buffer, read)
+                    val text = if (finalized) {
+                        extractText(rec.result)
+                    } else {
+                        extractPartialText(rec.partialResult)
+                    }
+                    if (text.isNotEmpty()) {
                         val activeCall = isCallCurrentlyActive(activeRecord.audioSessionId)
                         // During an active SIM or WhatsApp/Messenger call, require explicit
                         // "hey jarvis" or "ok jarvis" so normal phone conversation never triggers Jarvis.
@@ -172,13 +176,14 @@ class WakeWordEngine(
                                 speakerVerifier.isOwner(ringBuffer.snapshot(), ownerPrint)
                             if (allowed) {
                                 running.set(false)
-                                // Capture a short tail (the command spoken right after "hey jarvis")
+                                // Capture a short tail (the command spoken right after "jarvis")
                                 // so the live session never loses it during the wake→live handoff.
                                 val tail = captureTail(activeRecord)
                                 if (onWakeWithAudio != null && tail != null && tail.isNotEmpty()) {
                                     onWakeWithAudio(tail)
+                                } else {
+                                    onWakeDetected()
                                 }
-                                onWakeDetected()
                                 break
                             }
                             // Non-owner voice detected: silently ignore and keep listening.
@@ -390,11 +395,19 @@ class WakeWordEngine(
         }.getOrDefault("")
     }
 
+    private fun extractPartialText(jsonResult: String?): String {
+        if (jsonResult.isNullOrBlank()) return ""
+        return runCatching {
+            JsonParser.parseString(jsonResult).asJsonObject
+                .get("partial")?.asString?.trim()?.lowercase().orEmpty()
+        }.getOrDefault("")
+    }
+
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val READ_BYTES = 3200 // 100 ms @ 16 kHz mono 16-bit
-        private const val MAX_TAIL_CHUNKS = 40
+        private const val MAX_TAIL_CHUNKS = 10
         private const val MAX_TAIL_BYTES = READ_BYTES * MAX_TAIL_CHUNKS
-        private const val TAIL_CAPTURE_MS = 2_000L
+        private const val TAIL_CAPTURE_MS = 450L
     }
 }

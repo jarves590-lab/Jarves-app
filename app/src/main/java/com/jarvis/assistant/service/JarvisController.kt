@@ -110,7 +110,8 @@ class JarvisController private constructor(context: Context) {
             if (!wakeWordEngine.isRunning()) {
                 wakeWordEngine.start(
                     onWakeDetected = { onWakePhraseDetected() },
-                    onError = { err -> showTransientError(err) }
+                    onError = { err -> showTransientError(err) },
+                    onWakeWithAudio = { tail -> onWakePhraseDetected(tail) }
                 )
             }
         }
@@ -128,7 +129,11 @@ class JarvisController private constructor(context: Context) {
             fullLeaveRequested = false
             val running = activeSession
             if (running != null) {
-                running.stop()
+                if (running.isQuietPaused()) {
+                    running.setQuietPaused(false)
+                } else {
+                    running.stop()
+                }
                 return@execute
             }
             if (!hasRecordAudioPermission()) {
@@ -171,12 +176,12 @@ class JarvisController private constructor(context: Context) {
     fun pauseForConversation() {
         fullLeaveRequested = false
         wakeRequiredAfterPause = true
-        activeSession?.mutePlayback()
-        scope.launch {
-            delay(150L)
-            micExecutor.execute {
-                activeSession?.stop()
-            }
+        val running = activeSession
+        if (running != null) {
+            // Stay connected to the live session in quiet/muted mode instead of disconnecting!
+            running.setQuietPaused(true)
+        } else {
+            activeSession?.mutePlayback()
         }
     }
 
