@@ -64,6 +64,8 @@ class ToolDispatcher(
     private var lastActionAtMs = 0L
     private var repeatCount = 0
     @Volatile
+    private var lastToolResultOk: Boolean = true
+    @Volatile
     private var pinnedTargetPackages: Set<String> = emptySet()
     @Volatile
     private var pinnedTargetAppLabel: String = ""
@@ -78,6 +80,7 @@ class ToolDispatcher(
         lastActionSignature = ""
         lastActionAtMs = 0L
         repeatCount = 0
+        lastToolResultOk = true
         pinnedTargetPackages = emptySet()
         pinnedTargetAppLabel = ""
         pinnedUpdatedAtMs = 0L
@@ -156,6 +159,23 @@ class ToolDispatcher(
         }
         lastActionAtMs = nowMs
 
+        // SAFETY GUARD: if previous mutating/action tool failed, block subsequent action tools
+        // until the user gives a clear response / new command.
+        val mutatingTools = setOf(
+            "tap", "type_text", "scroll", "press_key", "open_app", "open_url", "navigate_to",
+            "call_contact", "device_setting", "send_email", "open_gmail", "append_row_to_spreadsheet",
+            "pick_file", "start_screen_monitor", "stop_screen_monitor", "capture_screen_frame",
+            "create_file", "share_file", "transfer_file", "set_alarm", "set_timer", "set_volume",
+            "set_flashlight", "media_control", "focus_mode", "answer_call", "end_call"
+        )
+        if (!lastToolResultOk && name in mutatingTools && name != "task_done") {
+            qaLog("GUARD_BLOCKED: tool=$name reason=previous_action_failed")
+            return recordAndReturn(
+                name,
+                fail("previous_action_failed", "Previous action failed. Please respond clearly before Jarvis takes the next step.")
+            )
+        }
+
         if (name != "task_done") {
             stepsUsed++
         }
@@ -193,6 +213,7 @@ class ToolDispatcher(
 
         // Show completion pill for file creation or task done, and record action + critic journal.
         val ok = result.get("ok")?.asBoolean ?: false
+        lastToolResultOk = ok
         val afterMonitorState = JarvisAccessibilityService.instance?.liveScreenMonitor?.latestState()
         val afterPkg = afterMonitorState?.packageName.orEmpty()
         val afterHash = afterMonitorState?.treeHash.orEmpty()
