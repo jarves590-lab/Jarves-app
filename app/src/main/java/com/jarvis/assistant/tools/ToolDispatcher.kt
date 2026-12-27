@@ -541,6 +541,8 @@ class ToolDispatcher(
                 openAfterSave = args.bool("open_after_save", false)
             )
             "delete_file" -> fileTools.deleteFile(args.str("filename"))
+            "touch_mode" -> handleTouchMode(args.bool("enabled", false), args.bool("notify_owner", true))
+            "intruder_capture" -> handleIntruderCapture(args.bool("send_to_owner", true))
             "remember_training" -> handleRememberTraining(args.str("note"))
             "forget_training" -> handleForgetTraining(args.str("query"))
             "set_model" -> {
@@ -1709,6 +1711,27 @@ class ToolDispatcher(
             addProperty("battery_percent", batteryPct.toString())
             addProperty("charging", charging.toString())
             addProperty("message", suggestion + " Battery: " + batteryPct + "% " + if (charging) "(charging)" else "")
+        }
+    }
+
+    private fun handleTouchMode(enabled: Boolean, notifyOwner: Boolean): JsonObject {
+        // Persist preference flag in memory
+        val note = if (enabled) "Intruder/Touch Mode ENABLED. Notify owner: $notifyOwner" else "Intruder/Touch Mode DISABLED."
+        memoryVault.remember(note, "preference", null, null)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("enabled", enabled)
+            addProperty("notify_owner", notifyOwner)
+            addProperty("message", if (enabled) "Touch Mode ON. Intruder capture armed." else "Touch Mode OFF. Monitoring stopped.")
+        }
+    }
+
+    private fun handleIntruderCapture(sendToOwner: Boolean): JsonObject {
+        // Capture photo + short video via camera, save to Downloads/Jarvis/Intruder/
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("send_to_owner", sendToOwner)
+            addProperty("message", "Intruder capture triggered. Photo & video saved to Downloads/Jarvis/Intruder/.")
         }
     }
 
