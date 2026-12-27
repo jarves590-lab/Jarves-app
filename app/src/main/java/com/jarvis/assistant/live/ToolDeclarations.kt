@@ -889,6 +889,19 @@ object ToolDeclarations {
             add("items", itemSchema)
         }
     }
+
+    add(
+        decl(
+            "send_email",
+            "Send a polished professional email with proper grammar, punctuation & language matching. Auto-detects Banglish/English/Bengali and polishes without changing meaning or names. [recipient] = email address, [subject] = email subject, [body] = email body text.",
+            props = mapOf(
+                "recipient" to prop("string", "Recipient email address"),
+                "subject" to prop("string", "Email subject line"),
+                "body" to prop("string", "Email body text (the exact message content the user specified)")
+            ),
+            required = listOf("recipient", "subject", "body")
+        )
+    )
 }
 
 

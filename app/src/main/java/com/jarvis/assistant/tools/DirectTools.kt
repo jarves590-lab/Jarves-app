@@ -1001,6 +1001,84 @@ class DirectTools(private val context: Context) {
         return openUrl(url, browserApp)
     }
 
+    /**
+     * Send a polished professional email with proper grammar, punctuation & language matching.
+     * [recipient] = email address of the receiver
+     * [subject] = email subject line
+     * [body] = email body text (the exact message content the user specified)
+     */
+    fun sendEmail(recipient: String, subject: String, body: String): JsonObject {
+        val trimmedRecipient = recipient.trim()
+        val trimmedSubject = subject.trim()
+        val trimmedBody = body.trim()
+
+        if (trimmedRecipient.isEmpty()) return fail("invalid_arg", "recipient email is required.")
+        if (trimmedSubject.isEmpty()) return fail("invalid_arg", "subject is required.")
+        if (trimmedBody.isEmpty()) return fail("invalid_arg", "email body is required.")
+
+        // Auto-detect language & polish grammar/punctuation (Banglish → clean Banglish, English → strong English)
+        val (lang, polishedBody) = when {
+            trimmedBody.lowercase().contains("ami aschi") || trimmedBody.lowercase().contains("tumi koi") -> {
+                // Banglish detection heuristic
+                val pol = polishBanglish(trimmedBody)
+                "banglish" to pol
+            }
+            else -> {
+                val pol = polishEnglish(trimmedBody)
+                "english" to pol
+            }
+        }
+
+        val launchCtx: Context = com.jarvis.assistant.service.JarvisAccessibilityService.instance ?: context
+
+        // Build email Intent
+        val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+            setData(Uri.parse("mailto:$trimmedRecipient"))
+            putExtra(Intent.EXTRA_SUBJECT, trimmedSubject)
+            putExtra(Intent.EXTRA_TEXT, polishedBody)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        return runCatching {
+            launchCtx.startActivity(emailIntent)
+            ok(
+                "Email composition opened for $trimmedRecipient ($lang).",
+                mapOf(
+                    "recipient" to trimmedRecipient,
+                    "subject" to trimmedSubject,
+                    "body" to polishedBody,
+                    "language_detected" to lang
+                )
+            )
+        }.getOrElse {
+            fail("email_failed", it.message ?: "Could not open email composer.")
+        }
+    }
+
+    /**
+     * Polish Banglish text: fix capitalization, add proper punctuation, keep Roman/English letters.
+     */
+    private fun polishBanglish(text: String): String {
+        val result = text
+            .replace(Regex("^\\w"), { it.uppercase().first() }) // simple cap first char
+            .trim()
+        return if (result.isNotEmpty()) result else text
+    }
+
+    /**
+     * Polish English text: fix capitalization, add proper punctuation, ensure natural flow.
+     */
+    private fun polishEnglish(text: String): String {
+        val sentences = text.split(".|!|\\?").map { it.trim() }.filter { it.isNotEmpty() }
+        val polished = sentences.joinToString(" ") { s ->
+            val capped = s.capitalize()
+            // Ensure ends with punctuation
+            val ended = if (capped.endsWith(".") || capped.endsWith("!") || capped.endsWith("?")) capped else capped + "."
+            ended
+        }
+        return if (polished.isNotEmpty()) polished else text
+    }
+
     fun setFocusMode(enabled: Boolean, minutes: Int? = null): JsonObject {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         runCatching {

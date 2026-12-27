@@ -94,7 +94,8 @@ class ToolDispatcher(
         return name in setOf(
             "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
             "open_app", "open_url", "navigate_to", "call_contact", "device_setting",
-            "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action"
+            "transfer_file", "verify_file_delivery", "diagnose_and_recover", "undo_last_action",
+            "send_email"
         )
     }
 
@@ -285,6 +286,7 @@ class ToolDispatcher(
             "export_diagnostics" -> "exporting diagnostics"
             "generate_video" -> "generating Nano Banana Pro video"
             "task_done" -> "done"
+            "send_email" -> "sending email"
             else -> return // tap, type_text, scroll already draw targeted overlays; inspect_screen is silent
         }
         val color = when (name) {
