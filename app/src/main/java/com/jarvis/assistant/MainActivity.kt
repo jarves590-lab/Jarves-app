@@ -119,7 +119,8 @@ class MainActivity : ComponentActivity() {
                     Route.ACCESSIBILITY_EXPLAINER,
                     Route.VOICE_LOCK,
                     Route.TRAINING -> Route.SETTINGS
-                    Route.SETTINGS -> Route.HOME
+                    Route.SETTINGS,
+                    Route.BROWSER -> Route.HOME
                     Route.HOME -> Route.HOME
                 }
             }
@@ -152,7 +153,10 @@ class MainActivity : ComponentActivity() {
                                         controller.toggleManualSession()
                                     }
                                 },
-                                onOpenSettings = { route = Route.SETTINGS }
+                                onOpenSettings = { route = Route.SETTINGS },
+                                onOpenMemory = { route = Route.MEMORY_VAULT },
+                                onOpenSkills = { route = Route.ACCESSIBILITY_EXPLAINER },
+                                onOpenSoul = { route = Route.VOICE_PICKER }
                             )
 
                             Route.SETTINGS -> SettingsScreen(
