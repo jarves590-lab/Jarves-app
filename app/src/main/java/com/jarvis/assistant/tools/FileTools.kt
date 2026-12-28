@@ -159,8 +159,8 @@ class FileTools(private val context: Context) {
             targetFile.writeText(sb.toString(), StandardCharsets.UTF_8)
             return JsonObject().apply {
                 addProperty("ok", true)
-                addProperty("message", "Row appended to $finalName")
-                addProperty("filename", finalName)
+                addProperty("message", "Row appended to ${targetFile.name}")
+                addProperty("filename", targetFile.name)
                 addProperty("path", targetFile.absolutePath)
                 addProperty("format", "csv")
             }
@@ -188,8 +188,8 @@ class FileTools(private val context: Context) {
             targetFile.writeText(sb.toString(), StandardCharsets.UTF_8)
             return JsonObject().apply {
                 addProperty("ok", true)
-                addProperty("message", "Row appended to $finalName (tabular text format)")
-                addProperty("filename", finalName)
+                addProperty("message", "Row appended to ${targetFile.name} (tabular text format)")
+                addProperty("filename", targetFile.name)
                 addProperty("path", targetFile.absolutePath)
                 addProperty("format", "xlsx-text")
             }

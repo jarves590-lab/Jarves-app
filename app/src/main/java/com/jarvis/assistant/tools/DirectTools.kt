@@ -477,7 +477,7 @@ class DirectTools(private val context: Context) {
         }
         return runCatching {
             context.startActivity(intent)
-            ok("Calling $query")
+            ok("Calling $resolvedName")
         }.getOrElse {
             fail("call_failed", it.message ?: "Could not place call.")
         }
@@ -1060,7 +1060,7 @@ class DirectTools(private val context: Context) {
      */
     private fun polishBanglish(text: String): String {
         val result = text
-            .replace(Regex("^\\w"), { it.uppercase().first() }) // simple cap first char
+            .replace(Regex("^\\w")) { it.value.uppercase() } // simple cap first char
             .trim()
         return if (result.isNotEmpty()) result else text
     }

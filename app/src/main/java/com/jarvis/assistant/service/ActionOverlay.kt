@@ -54,7 +54,7 @@ class ActionOverlay(private val service: AccessibilityService) {
         }
     }
 
-    private fun showDotAt(cx: Float, cy: Float, color: Int) {
+    private fun showDotAt(cx: Float, cy: Float, color: Int, @Suppress("UNUSED_PARAMETER") label: String = "") {
         if (cx <= 0f && cy <= 0f) return
         mainHandler.post {
             mainHandler.removeCallbacks(hideRunnable)
