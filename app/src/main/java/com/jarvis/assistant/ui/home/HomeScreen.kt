@@ -199,7 +199,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "ANTROX",
+                    text = "JARVIS",
                     style = TextStyle(
                         brush = Brush.horizontalGradient(
                             colors = listOf(Cyan, Color(0xFF5B8CFF), Purple)
