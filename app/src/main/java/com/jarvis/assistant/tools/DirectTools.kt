@@ -682,11 +682,35 @@ class DirectTools(private val context: Context) {
             }
             if (matchedId != null) {
                 val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, matchedId.toString())
+                val resolvedMime = if (matchedMime.isBlank() || matchedMime == "*/*" || matchedMime == "application/octet-stream") {
+                    when (matchedName.substringAfterLast('.', "").lowercase()) {
+                        "pdf" -> "application/pdf"
+                        "doc" -> "application/msword"
+                        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        "xls" -> "application/vnd.ms-excel"
+                        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        "csv" -> "text/csv"
+                        "txt", "md", "log" -> "text/plain"
+                        "json" -> "application/json"
+                        "jpg", "jpeg" -> "image/jpeg"
+                        "png" -> "image/png"
+                        "mp4" -> "video/mp4"
+                        else -> "*/*"
+                    }
+                } else {
+                    matchedMime
+                }
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = matchedMime
+                    type = resolvedMime
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = android.content.ClipData.newRawUri(matchedName, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (!targetPkg.isNullOrBlank()) setPackage(targetPkg)
+                    if (!targetPkg.isNullOrBlank()) {
+                        setPackage(targetPkg)
+                        runCatching {
+                            context.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
                 }
                 val chooser = if (targetPkg.isNullOrBlank()) {
                     Intent.createChooser(sendIntent, "Share $matchedName").apply {

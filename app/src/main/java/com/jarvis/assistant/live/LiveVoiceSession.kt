@@ -415,16 +415,9 @@ class LiveVoiceSession(
                     markActivity()
                     reconnectCount = 0
                     if (inSilentUserCallMode) {
-                        // User is on an active phone/VoIP call: as soon as the single command turn
-                        // completes, return automatically to silent wake-word standby so Jarvis never
-                        // listens to or responds to the rest of the user's phone conversation!
-                        scope.launch {
-                            delay(900L)
-                            if (active.get() && !userStopped.get() && !toolRunning.get()) {
-                                logEvent("CALL_QUIET: silent in-call command completed -> returning to standby")
-                                onAutoQuietForCall()
-                            }
-                        }
+                        // Stay completely silent during the call, keep WebSocket & tools 100% live
+                        // for explicit commands like "call ta kete deo", "speaker barao", or "file pathao".
+                        pcmPlayer.setMuted(true)
                         return
                     }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -684,33 +677,25 @@ class LiveVoiceSession(
                 delay(1_000L)
                 val now = SystemClock.elapsedRealtime()
 
-                // 1) If a normal live voice session was open and the user enters a SIM or
-                // WhatsApp/Messenger VoIP call, confirm for 2 consecutive checks before muting
-                // so a brief audio HAL switch NEVER falsely drops the user out of a live session!
-                if (!isBusyCallMode && !inSilentUserCallMode) {
-                    if (audioRouter.isExternalCallActive(micRecorder.currentAudioSessionId())) {
-                        externalCallConfirmTicks++
-                        if (externalCallConfirmTicks >= 2) {
-                            pcmPlayer.setMuted(true)
-                            logEvent("CALL_QUIET: confirmed phone/VoIP call -> muting Jarvis into silent standby")
-                            onAutoQuietForCall()
-                            break
-                        }
-                    } else {
-                        externalCallConfirmTicks = 0
+                // 1) Keep Jarvis connected during WhatsApp/Messenger/Instagram/SIM calls,
+                // muting playback ONLY so Jarvis stays completely silent while remaining ready
+                // to execute commands like "end call", "volume up", or "send file".
+                val externalCallNow = !isBusyCallMode &&
+                    audioRouter.isExternalCallActive(micRecorder.currentAudioSessionId())
+                if (externalCallNow) {
+                    externalCallConfirmTicks++
+                    if (externalCallConfirmTicks >= 2 && !inSilentUserCallMode) {
+                        inSilentUserCallMode = true
+                        pcmPlayer.setMuted(true)
+                        logEvent("CALL_SILENT_ACCESS: VoIP/SIM call active -> muted playback, tools stay live")
                     }
-                }
-
-                // 2) In silent in-call command mode, if no tool ran and 8s passed since last activity,
-                // return quietly to wake-word standby so the user can talk freely on their call.
-                if (inSilentUserCallMode &&
-                    !toolRunning.get() &&
-                    now - sessionStartedMs >= 8_000L &&
-                    now - lastActivityMs >= 6_500L
-                ) {
-                    logEvent("CALL_QUIET: silent in-call window idle -> returning to standby")
-                    onAutoQuietForCall()
-                    break
+                } else {
+                    if (inSilentUserCallMode && !forceSilentUserCallMode) {
+                        inSilentUserCallMode = false
+                        pcmPlayer.setMuted(quietPaused)
+                        logEvent("CALL_ENDED: restored voice playback seamlessly")
+                    }
+                    externalCallConfirmTicks = 0
                 }
 
                 val waitingSince = awaitingResponseSinceMs
@@ -830,7 +815,7 @@ class LiveVoiceSession(
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
         private const val VAD_END_SILENCE_MS = 900L
         private const val EXTENDED_SILENCE_LOG_MS = Long.MAX_VALUE
-        private const val TURN_RESPONSE_TIMEOUT_MS = 12_000L
+        private const val TURN_RESPONSE_TIMEOUT_MS = 28_000L
         private const val MAX_SEND_FAILURES = 10
     }
 }
