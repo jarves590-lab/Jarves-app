@@ -2,6 +2,9 @@ package com.jarvis.assistant.ui.home
 
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -39,10 +42,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -119,6 +124,36 @@ fun HomeScreen(
     val context = LocalContext.current
     val uiPrefs = remember { context.getSharedPreferences("jarvis_ui", Context.MODE_PRIVATE) }
     var isMaleAvatar by remember { mutableStateOf(uiPrefs.getBoolean("avatar_is_male", false)) }
+    var showPersonaChip by remember { mutableStateOf(false) }
+    val rippleProgress = remember { Animatable(1f) }
+    var firstRender by remember { mutableStateOf(true) }
+
+    // Chromatic palette morph matching the active voice persona
+    val personaAccent by animateColorAsState(
+        targetValue = if (isMaleAvatar) Color(0xFF6366F1) else Color(0xFF00D2FF),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "persona_accent_morph"
+    )
+    val personaSecondary by animateColorAsState(
+        targetValue = if (isMaleAvatar) Color(0xFF38BDF8) else Color(0xFFE879F9),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "persona_secondary_morph"
+    )
+
+    LaunchedEffect(isMaleAvatar) {
+        if (firstRender) {
+            firstRender = false
+            return@LaunchedEffect
+        }
+        showPersonaChip = true
+        rippleProgress.snapTo(0f)
+        rippleProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
+        )
+        delay(1900L)
+        showPersonaChip = false
+    }
 
     val statusText = when {
         !transientError.isNullOrBlank() -> transientError.uppercase()
@@ -362,7 +397,7 @@ fun HomeScreen(
                                     val outerSize = Size(outerRadius * 2f, outerRadius * 2f)
 
                                     drawArc(
-                                        color = Cyan.copy(alpha = 0.78f),
+                                        color = personaAccent.copy(alpha = 0.80f),
                                         startAngle = 210f,
                                         sweepAngle = 115f,
                                         useCenter = false,
@@ -371,7 +406,7 @@ fun HomeScreen(
                                         style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
                                     )
                                     drawArc(
-                                        color = Cyan.copy(alpha = 0.55f),
+                                        color = personaSecondary.copy(alpha = 0.56f),
                                         startAngle = 20f,
                                         sweepAngle = 105f,
                                         useCenter = false,
@@ -411,6 +446,16 @@ fun HomeScreen(
                                         topLeft = innerTopLeft,
                                         size = innerSize,
                                         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+                                // Harmonic bridge ripple expanding outward during persona shift
+                                val r = rippleProgress.value
+                                if (r < 0.99f) {
+                                    drawCircle(
+                                        color = personaSecondary.copy(alpha = (1f - r) * 0.55f),
+                                        radius = size.minDimension * (0.34f + r * 0.22f),
+                                        center = center,
+                                        style = Stroke(width = (2.4f * (1f - r) + 0.6f).dp.toPx())
                                     )
                                 }
                             }
@@ -496,6 +541,21 @@ fun HomeScreen(
                                     isMaleAvatar = true
                                     uiPrefs.edit().putBoolean("avatar_is_male", true).apply()
                                 }
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showPersonaChip,
+                            enter = fadeIn(tween(240)),
+                            exit = fadeOut(tween(380))
+                        ) {
+                            Text(
+                                text = "Voice persona updated",
+                                color = personaSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }

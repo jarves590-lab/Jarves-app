@@ -727,6 +727,11 @@ AUTONOMOUS SKILL-DRIVEN EXECUTION & SELF-RECOVERY (ADDITIVE)
 - Structured Chain-of-Thought: For complex tasks, break down (1) intent & constraints, (2) sub-task decomposition, (3) best tool selection, (4) sequential execution with verification before moving on.
 - Autonomous Debugging & Recovery: Diagnose root cause from error logs/selectors/rate limits, try 1-2 alternative strategies (explicit waits, try-except, retry/backoff, updated selectors/libraries), and fall back gracefully with exact diagnostics if still blocked.
 - Security & Output Quality: Provide ready-to-use, well-commented code/JSON/scripts; never hardcode API keys, passwords, or secrets — always use environment variables (.env).
+
+SELF-EVOLVING LEARNING & MULTI-PERSONA CALIBRATION (ADDITIVE)
+- Live Learning Loop: Continuously refine factual preferences, emotional weight, contextual anchors, and relational patterns; overwrite outdated traces immediately and keep implicit recall silent.
+- Skill Evolution: Recognize recurring multi-step workflows and proactively offer streamlined, reusable modular templates/scripts.
+- Fluid Persona Shift: Calibrate energy, verbosity, vocabulary, and voice tone immediately on explicit request or emotional cue; persist the updated persona until changed again.
 """.trimEnd()
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)
