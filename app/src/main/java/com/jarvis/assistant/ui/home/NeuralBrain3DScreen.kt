@@ -105,17 +105,22 @@ private fun layerColor(layer: MemoryLayer): Color = when (layer) {
 }
 
 /**
- * Generates an organic dual-hemisphere 3D brain point cloud using a golden-angle spiral
- * mapped onto two slightly separated cerebral ellipsoids with gentle cortical folding.
+ * Generates an anatomically accurate multi-region 3D human brain point cloud:
+ * - Distinct Left & Right cerebral hemispheres with longitudinal fissure
+ * - Realistic cortical folds & grooves (gyri & sulci) via harmonic interference
+ * - Bulging temporal lobes tucked inferiorly & laterally
+ * - Cerebellum with tight horizontal folia ridges under the occipital lobes
+ * - Descending brainstem (pons + medulla) anchoring the center base
  */
-private fun generateBrainShellPoints(count: Int = 110): List<Triple<Float, Float, Float>> {
-    val pts = ArrayList<Triple<Float, Float, Float>>(count)
+private fun generateBrainShellPoints(): List<Triple<Float, Float, Float>> {
+    val pts = ArrayList<Triple<Float, Float, Float>>(260)
     val goldenAngle = (PI * (3.0 - sqrt(5.0))).toFloat()
-    val half = count / 2
 
+    // 1) Left & Right Cerebral Hemispheres (90 nodes each = 180)
+    val hemiCount = 90
     for (hemi in listOf(-1f, 1f)) {
-        for (i in 0 until half) {
-            val t = (i + 0.5f) / half
+        for (i in 0 until hemiCount) {
+            val t = (i + 0.5f) / hemiCount
             val phi = acos((1f - 2f * t).coerceIn(-1f, 1f))
             val theta = goldenAngle * i
 
@@ -123,18 +128,51 @@ private fun generateBrainShellPoints(count: Int = 110): List<Triple<Float, Float
             var sy = cos(phi)
             var sz = sin(phi) * sin(theta)
 
-            // Flatten medial fissure face so left & right hemispheres read distinctly
+            // Flatten medial longitudinal fissure plane so both hemispheres separate crisply
             if (sx * hemi < 0f) {
-                sx *= 0.42f
+                sx *= 0.22f
             }
+            // Flatten ventral base slightly & arch frontal/parietal dome
+            if (sy > 0.3f) {
+                sy *= 0.72f
+            }
+            // Slight temporal lobe flare along lower-outer sides
+            val temporalFlare = if (sy > -0.1f && sz > -0.35f && sz < 0.35f && sx * hemi > 0.3f) 1.14f else 1f
+            // Multi-harmonic gyri/sulci cortical folds
+            val gyri = 1f +
+                0.085f * sin(phi * 9f + theta * 2f) * cos(theta * 5f) +
+                0.045f * cos(sz * 11f + sy * 8f)
 
-            // Subtle cortical wrinkle modulation
-            val fold = 1f + 0.08f * sin(phi * 6f) * cos(theta * 4f)
-            val x = (sx * 0.46f + hemi * 0.28f) * fold
-            val y = sy * 0.56f * fold
-            val z = sz * 0.78f * fold
+            val x = (sx * 0.43f * temporalFlare + hemi * 0.22f) * gyri
+            val y = (sy * 0.47f - 0.08f) * gyri
+            val z = (sz * 0.76f) * gyri
             pts.add(Triple(x, y, z))
         }
+    }
+
+    // 2) Cerebellum (48 nodes, rear-inferior with tight folia ridges)
+    val cereCount = 48
+    for (i in 0 until cereCount) {
+        val t = (i + 0.5f) / cereCount
+        val phi = acos((1f - 2f * t).coerceIn(-1f, 1f))
+        val theta = goldenAngle * i
+        val sx = sin(phi) * cos(theta)
+        val sy = cos(phi)
+        val sz = sin(phi) * sin(theta)
+        val folia = 1f + 0.06f * sin(sy * 18f)
+        pts.add(Triple(sx * 0.34f * folia, sy * 0.17f + 0.30f, sz * 0.24f - 0.40f))
+    }
+
+    // 3) Brainstem — Pons & Medulla (32 nodes descending cleanly)
+    val stemCount = 32
+    for (i in 0 until stemCount) {
+        val u = i.toFloat() / (stemCount - 1)
+        val ringAngle = (i * 1.3f)
+        val radius = if (u < 0.45f) 0.115f else 0.082f // wider pons tapering to medulla
+        val x = cos(ringAngle) * radius
+        val y = 0.24f + u * 0.46f
+        val z = -0.10f - u * 0.12f + sin(ringAngle) * radius * 0.85f
+        pts.add(Triple(x, y, z))
     }
     return pts
 }
@@ -175,7 +213,7 @@ fun NeuralBrain3DScreen(
         vault.listActiveRecords(null)
     }
 
-    val shellPoints = remember { generateBrainShellPoints(108) }
+    val shellPoints = remember { generateBrainShellPoints() }
 
     val memoryNodes = remember(activeRecords, trainingNotes) {
         val out = ArrayList<BrainNode3D>()
@@ -255,28 +293,29 @@ fun NeuralBrain3DScreen(
         list
     }
 
-    // Build nearby synapse connections inside each hemisphere + between memory nodes
+    // Build anatomical cortical edges (hemispheres, cerebellum folia, brainstem + corpus callosum bridges)
     val shellEdges = remember(shellPoints) {
         val edges = ArrayList<Pair<Int, Int>>()
         val n = shellPoints.size
         for (i in 0 until n) {
             val a = shellPoints[i]
-            val sameHemiStart = if (i < n / 2) 0 else n / 2
-            val sameHemiEnd = if (i < n / 2) n / 2 else n
-            for (j in i + 1 until sameHemiEnd) {
+            val maxDist = if (i < 180) 0.25f else 0.19f
+            var added = 0
+            for (j in i + 1 until n) {
+                if (added >= 4 || edges.size >= 440) break
                 val b = shellPoints[j]
+                // Avoid stray long-range lines across the longitudinal fissure except rare corpus callosum bridges
+                val crossingFissure = i < 90 && j in 90..179
+                if (crossingFissure && !(i % 10 == 0 && j == i + 90)) continue
                 val dist = sqrt(
                     (a.first - b.first) * (a.first - b.first) +
                         (a.second - b.second) * (a.second - b.second) +
                         (a.third - b.third) * (a.third - b.third)
                 )
-                if (dist < 0.34f && edges.size < 220) {
+                if (dist < maxDist) {
                     edges.add(i to j)
+                    added++
                 }
-            }
-            // Occasional corpus callosum bridge connecting left & right hemispheres
-            if (i < n / 2 && i % 9 == 0 && abs(a.first) < 0.38f) {
-                edges.add(i to (i + n / 2).coerceAtMost(n - 1))
             }
         }
         edges
@@ -730,6 +769,23 @@ fun NeuralBrain3DScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text("+", color = BrainText, fontSize = 18.sp)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xCC0C1222))
+                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                        .clickable {
+                            yaw = 0.45f
+                            pitch = 0.20f
+                            zoom = 1.0f
+                            isDragging = false
+                        }
+                        .size(38.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↺", color = BrainCyan, fontSize = 16.sp)
                 }
 
                 Box(

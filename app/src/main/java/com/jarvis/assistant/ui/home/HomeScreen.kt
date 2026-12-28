@@ -66,6 +66,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -327,93 +330,138 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Main Hero Section (Anatomical Bezier pathways + living hologram + 4 nodes)
+            // 2. Main Hero Section (Dynamic onGloballyPositioned Bezier pathways + anchored ring endpoints)
+            var heroRootOffset by remember { mutableStateOf(Offset.Zero) }
+            val cardAnchors = remember {
+                mutableStateOf(
+                    arrayOf(Offset.Zero, Offset.Zero, Offset.Zero, Offset.Zero)
+                )
+            }
+            var avatarRingCenter by remember { mutableStateOf(Offset.Zero) }
+            var avatarRingRadius by remember { mutableFloatStateOf(0f) }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(294.dp)
+                    .onGloballyPositioned { coords ->
+                        heroRootOffset = coords.positionInRoot()
+                    }
             ) {
-                // Anatomical Bezier pathways with traveling data packets / synaptic sparks
+                // Anatomical Bezier pathways locked dynamically to exact card edges & outer orbital ring endpoints
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val startX = 146.dp.toPx()
-                    val endX = size.width * 0.56f
-                    // Anatomical anchors: MEMORY(chest), SKILLS(arms), SOUL(crown), SYSTEM(base)
-                    val targetYs = listOf(
-                        size.height * 0.44f, // MEMORY -> Chest/Core
-                        size.height * 0.54f, // SKILLS -> Arms/Reach
-                        size.height * 0.25f, // SOUL -> Crown/Head
-                        size.height * 0.68f  // SYSTEM -> Spine/Base
-                    )
-                    val cardYs = listOf(
-                        size.height * 0.135f,
-                        size.height * 0.365f,
-                        size.height * 0.595f,
-                        size.height * 0.825f
+                    val hasLayout = avatarRingRadius > 20f && cardAnchors.value.all { it != Offset.Zero }
+                    if (!hasLayout) return@Canvas
+
+                    val endpointAnglesDeg = listOf(205f, 182f, 160f, 138f)
+                    val inwardOffsets = listOf(
+                        Offset(0.32f, -0.34f), // MEMORY -> head-memory zone
+                        Offset(0.28f, -0.02f), // SKILLS -> shoulder-action zone
+                        Offset(0.42f, 0.20f),  // SOUL -> heart-chest zone
+                        Offset(0.46f, 0.42f)   // SYSTEM -> core-base zone
                     )
                     val lineColors = listOf(
-                        HologramPalette.MemorySapphire,
-                        HologramPalette.SkillsEmerald,
-                        HologramPalette.SoulViolet,
-                        HologramPalette.SystemIceWhite
+                        HologramPalette.MemorySapphire, // #0EA5E9
+                        HologramPalette.SkillsEmerald,  // #10B981
+                        HologramPalette.SoulViolet,     // #8B5CF6
+                        HologramPalette.SystemIceWhite  // #E2E8F0
                     )
 
                     val packetSpeed = when (jarvisState) {
                         is JarvisState.Thinking -> 1.15f
                         is JarvisState.ExecutingSkill -> 1.45f
                         is JarvisState.Listening, is JarvisState.Speaking -> 0.72f
-                        is JarvisState.Standby -> 0.34f
+                        is JarvisState.Standby -> 0.36f
                     }
+                    val haloPulse = (0.5f + 0.5f * sin(animTimeSec * 3.1f))
 
-                    cardYs.forEachIndexed { idx, sy ->
-                        val ty = targetYs[idx]
-                        val p0 = Offset(startX, sy)
-                        val p1 = Offset(startX + 30.dp.toPx(), sy)
-                        val p2 = Offset(endX - 24.dp.toPx(), ty)
-                        val p3 = Offset(endX, ty)
+                    endpointAnglesDeg.forEachIndexed { idx, deg ->
+                        val startPt = cardAnchors.value[idx]
+                        val rad = (deg * PI / 180.0).toFloat()
+                        val endPt = Offset(
+                            x = avatarRingCenter.x + cos(rad) * avatarRingRadius,
+                            y = avatarRingCenter.y + sin(rad) * avatarRingRadius
+                        )
+                        val innerPt = Offset(
+                            x = avatarRingCenter.x + inwardOffsets[idx].x * (avatarRingRadius * 0.65f) - avatarRingRadius * 0.26f,
+                            y = avatarRingCenter.y + inwardOffsets[idx].y * (avatarRingRadius * 0.75f)
+                        )
+
+                        val dx = (endPt.x - startPt.x).coerceAtLeast(36f)
+                        val p1 = Offset(startPt.x + dx * 0.48f, startPt.y)
+                        val p2 = Offset(endPt.x - dx * 0.42f, endPt.y)
 
                         val path = Path().apply {
-                            moveTo(p0.x, p0.y)
-                            cubicTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+                            moveTo(startPt.x, startPt.y)
+                            cubicTo(p1.x, p1.y, p2.x, p2.y, endPt.x, endPt.y)
                         }
                         val col = lineColors[idx]
                         val dim = if (jarvisState is JarvisState.ExecutingSkill && idx != 1) 0.42f else 1f
 
-                        // Volumetric outer filament glow
+                        // Outer volumetric glow filament
                         drawPath(
                             path = path,
-                            color = col.copy(alpha = 0.22f * dim),
-                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                            color = col.copy(alpha = 0.24f * dim),
+                            style = Stroke(width = 5.2.dp.toPx(), cap = StrokeCap.Round)
                         )
-                        // Sharp inner optical fiber
+                        // Crisp optical fiber core
                         drawPath(
                             path = path,
-                            color = col.copy(alpha = 0.88f * dim),
-                            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                            color = col.copy(alpha = 0.92f * dim),
+                            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
                         )
 
-                        // Traveling data packet / bi-directional synaptic spark
+                        // Short inward tether connecting ring endpoint -> anatomical avatar zone
+                        drawLine(
+                            color = col.copy(alpha = 0.42f * dim),
+                            start = endPt,
+                            end = innerPt,
+                            strokeWidth = 1.1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+
+                        // Traveling data packet from card -> exact ring endpoint
                         val forwardT = (animTimeSec * packetSpeed + idx * 0.27f) % 1f
-                        val pkt = cubicBezierPoint(p0, p1, p2, p3, forwardT)
+                        val pkt = cubicBezierPoint(startPt, p1, p2, endPt, forwardT)
                         drawCircle(
-                            color = col.copy(alpha = 0.45f * dim),
+                            color = col.copy(alpha = 0.50f * dim),
                             radius = 5.5.dp.toPx(),
                             center = pkt
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.95f * dim),
+                            color = Color.White.copy(alpha = 0.96f * dim),
                             radius = 2.0.dp.toPx(),
                             center = pkt
                         )
 
                         if (jarvisState is JarvisState.Thinking && (idx == 0 || idx == 2)) {
                             val reverseT = 1f - ((animTimeSec * packetSpeed * 1.2f + idx * 0.4f) % 1f)
-                            val spark = cubicBezierPoint(p0, p1, p2, p3, reverseT)
+                            val spark = cubicBezierPoint(startPt, p1, p2, endPt, reverseT)
                             drawCircle(
-                                color = HologramPalette.SoulCyan.copy(alpha = 0.9f),
-                                radius = 2.6.dp.toPx(),
+                                color = HologramPalette.SoulCyan.copy(alpha = 0.92f),
+                                radius = 2.5.dp.toPx(),
                                 center = spark
                             )
                         }
+
+                        // Explicit glowing anchor terminal node locked directly onto the outer orbital ring
+                        val haloR = (6.0f + haloPulse * 3.0f).dp.toPx()
+                        drawCircle(
+                            color = col.copy(alpha = (0.28f + haloPulse * 0.22f) * dim),
+                            radius = haloR,
+                            center = endPt,
+                            style = Stroke(width = 1.1.dp.toPx())
+                        )
+                        drawCircle(
+                            color = col.copy(alpha = 0.85f * dim),
+                            radius = 4.2.dp.toPx(),
+                            center = endPt
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 1.8.dp.toPx(),
+                            center = endPt
+                        )
                     }
                 }
 
@@ -422,18 +470,26 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left column: 4 frosted glass neural engine cards with micro-telemetry
+                    // Left column: 4 frosted glass neural engine cards with exact right-edge layout reporting
                     Column(
                         modifier = Modifier
                             .width(148.dp)
                             .offset { IntOffset((parallax.x * -5f).roundToInt(), (parallax.y * -4f).roundToInt()) },
                         verticalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
+                        val updateAnchor = { index: Int, anchorRoot: Offset ->
+                            val rel = anchorRoot - heroRootOffset
+                            val copy = cardAnchors.value.copyOf()
+                            copy[index] = rel
+                            cardAnchors.value = copy
+                        }
+
                         ModuleCard(
                             label = "MEMORY",
                             telemetry = "MEM: ACTIVE",
                             accent = HologramPalette.MemorySapphire,
                             icon = ModuleIcon.MEMORY,
+                            onAnchorPositioned = { updateAnchor(0, it) },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenMemory()
@@ -444,6 +500,7 @@ fun HomeScreen(
                             telemetry = "ARMED",
                             accent = HologramPalette.SkillsEmerald,
                             icon = ModuleIcon.SKILLS,
+                            onAnchorPositioned = { updateAnchor(1, it) },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenSkills()
@@ -454,6 +511,7 @@ fun HomeScreen(
                             telemetry = "SYNC 99%",
                             accent = HologramPalette.SoulViolet,
                             icon = ModuleIcon.SOUL,
+                            onAnchorPositioned = { updateAnchor(2, it) },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenSoul()
@@ -464,6 +522,7 @@ fun HomeScreen(
                             telemetry = "BASE OK",
                             accent = HologramPalette.SystemIceWhite,
                             icon = ModuleIcon.SYSTEM,
+                            onAnchorPositioned = { updateAnchor(3, it) },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenSettings()
@@ -482,6 +541,16 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .size(182.dp)
+                                .onGloballyPositioned { coords ->
+                                    val rootPos = coords.positionInRoot()
+                                    val w = coords.size.width.toFloat()
+                                    val h = coords.size.height.toFloat()
+                                    avatarRingCenter = Offset(
+                                        x = (rootPos.x - heroRootOffset.x) + w / 2f,
+                                        y = (rootPos.y - heroRootOffset.y) + h / 2f
+                                    )
+                                    avatarRingRadius = minOf(w, h) * 0.48f
+                                }
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -892,9 +961,17 @@ private fun ModuleCard(
     telemetry: String,
     accent: Color,
     icon: ModuleIcon,
+    onAnchorPositioned: (Offset) -> Unit,
     onClick: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                val root = coords.positionInRoot()
+                onAnchorPositioned(Offset(root.x + coords.size.width.toFloat(), root.y + coords.size.height / 2f))
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
