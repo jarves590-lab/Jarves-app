@@ -8,12 +8,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,15 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -65,8 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.ui.orb.OrbState
-import com.jarvis.assistant.ui.theme.JarvisTypography
-import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -100,7 +91,6 @@ private enum class ModuleIcon { MEMORY, SKILLS, SOUL, SYSTEM }
  * - Horizontal scrollable quick-action pills
  * - Full-width cyan-to-magenta "Start talking" primary CTA button
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     orbState: OrbState,
@@ -113,15 +103,8 @@ fun HomeScreen(
     onOpenSkills: () -> Unit = onOpenSettings,
     onOpenSoul: () -> Unit = onOpenSettings
 ) {
-    val palette = LocalJarvisPalette.current
-
-    var debugVisible by remember { mutableStateOf(false) }
-    var debugState by remember { mutableStateOf<OrbState?>(null) }
-    var debugAudio by remember { mutableFloatStateOf(0.4f) }
-    var pulseEnabled by remember { mutableStateOf(true) }
-
-    val effectiveState = debugState ?: orbState
-    val effectiveAudio = if (debugState != null) debugAudio else audioLevel
+    val effectiveState = orbState
+    val effectiveAudio = audioLevel
 
     val statusText = when {
         !transientError.isNullOrBlank() -> transientError.uppercase()
@@ -156,11 +139,7 @@ fun HomeScreen(
         label = "status_dot_pulse"
     )
 
-    val avatarScale = if (pulseEnabled) {
-        1f + (effectiveAudio.coerceIn(0f, 1f) * 0.06f)
-    } else {
-        1f
-    }
+    val avatarScale = 1f + (effectiveAudio.coerceIn(0f, 1f) * 0.06f)
 
     Box(
         modifier = Modifier
@@ -220,7 +199,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "JARVIS",
+                    text = "ANTROX",
                     style = TextStyle(
                         brush = Brush.horizontalGradient(
                             colors = listOf(Cyan, Color(0xFF5B8CFF), Purple)
@@ -462,15 +441,6 @@ fun HomeScreen(
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xC70E1324))
                         .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(50))
-                        .combinedClickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                            onLongClick = {
-                                debugVisible = !debugVisible
-                                if (!debugVisible) debugState = null
-                            }
-                        )
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -550,59 +520,6 @@ fun HomeScreen(
                 }
             }
 
-            // Optional hidden debug strip (long-press the STANDBY pill)
-            if (debugVisible) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OrbState.entries.forEach { stateOption ->
-                            val selected = effectiveState == stateOption
-                            Text(
-                                text = stateOption.statusLabel(),
-                                style = JarvisTypography.statusMono,
-                                color = if (selected) CyanLight else TextMuted,
-                                modifier = Modifier
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        debugState = if (debugState == stateOption) null else stateOption
-                                    }
-                                    .padding(vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Slider(
-                            value = debugAudio,
-                            onValueChange = { debugAudio = it },
-                            colors = SliderDefaults.colors(
-                                thumbColor = Cyan,
-                                activeTrackColor = Cyan,
-                                inactiveTrackColor = palette.divider
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = if (pulseEnabled) "pulse:on" else "pulse:off",
-                            style = JarvisTypography.statusMono,
-                            color = TextLight,
-                            modifier = Modifier
-                                .clickable { pulseEnabled = !pulseEnabled }
-                                .padding(start = 10.dp)
-                        )
-                    }
-                }
-            }
-
             // 5. Bottom Quick-Action Pills + 6. Primary CTA Button
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -614,14 +531,14 @@ fun HomeScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    listOf("Today's tasks", "Notifications", "Shopping list", "Reminders").forEach { label ->
+                    listOf("Today's tasks", "Notifications", "Shopping").forEach { label ->
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(Color(0xCC0B1020))
                                 .border(1.dp, Purple.copy(alpha = 0.34f), RoundedCornerShape(50))
                                 .clickable(onClick = onOrbTap)
-                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                                .padding(horizontal = 24.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
