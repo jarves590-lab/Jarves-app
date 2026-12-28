@@ -1,6 +1,7 @@
 package com.jarvis.assistant.ui.home
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -22,7 +23,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,17 +37,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,51 +60,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.ui.orb.OrbState
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
-
-// Futuristic dark-mode JARVIS palette
-private val BgDeep = Color(0xFF05070E)
-private val BgMid = Color(0xFF0A0F1D)
-private val CardFill = Color(0xD10A0F1D)
-private val Cyan = Color(0xFF00D2FF)
-private val CyanLight = Color(0xFF38BDF8)
-private val BlueBright = Color(0xFF00B4FF)
-private val Purple = Color(0xFFA855F7)
-private val Magenta = Color(0xFFC800FF)
-private val Violet = Color(0xFF7C3AED)
-private val Amber = Color(0xFFF59E0B)
-private val Gold = Color(0xFFEAB308)
-private val TextLight = Color(0xFFF8FAFC)
-private val TextMuted = Color(0xFF94A3B8)
-private val BorderSubtle = Color(0x2EFFFFFF)
 
 private enum class ModuleIcon { MEMORY, SKILLS, SOUL, SYSTEM }
 
 /**
- * Futuristic dark-mode JARVIS Home screen:
- * - Cyan-to-purple gradient "JARVIS" brand header + "Settings" pill button
- * - Left 4 stacked glowing module cards (MEMORY, SKILLS, SOUL, SYSTEM)
- * - Glowing curved SVG-style connector lines converging into the central AI avatar
- * - Central glowing holographic female AI avatar framed by rotating broken HUD rings
- * - Centered STANDBY status pill with pulsing cyan dot
- * - Glassmorphism "Neural memory" card with "Open 3D brain" gradient button
- * - Horizontal scrollable quick-action pills
- * - Full-width cyan-to-magenta "Start talking" primary CTA button
+ * Cinema-grade living holographic JARVIS neural dashboard:
+ * - Deep void obsidian (#03060E) canvas with gyroscope parallax depth grid & star-field
+ * - Anatomical Bezier filament pathways with live traveling data-packets & synaptic sparks
+ * - AGSL RuntimeShader volumetric scanlines & subtle chromatic aberration (API 33+, Canvas fallback)
+ * - Voice-reactive concentric ripples in LISTENING mode & harmonic breathing in STANDBY
+ * - Female / Male holographic avatars with chromatic palette morph + harmonic ripple transition
+ * - Frosted glass module cards with monospace micro-telemetry & tactile haptic feedback
+ * - Clean Neural Memory card -> interactive 3D Neural Brain
+ * - Floating cyan-to-magenta "Start talking" primary CTA button
  */
 @Composable
 fun HomeScreen(
@@ -118,28 +109,43 @@ fun HomeScreen(
     onOpenSkills: () -> Unit = onOpenSettings,
     onOpenSoul: () -> Unit = onOpenSettings
 ) {
-    val effectiveState = orbState
-    val effectiveAudio = audioLevel
-
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val uiPrefs = remember { context.getSharedPreferences("jarvis_ui", Context.MODE_PRIVATE) }
     var isMaleAvatar by remember { mutableStateOf(uiPrefs.getBoolean("avatar_is_male", false)) }
     var showPersonaChip by remember { mutableStateOf(false) }
     val rippleProgress = remember { Animatable(1f) }
     var firstRender by remember { mutableStateOf(true) }
 
+    val jarvisState = remember(orbState, audioLevel) { JarvisState.from(orbState, audioLevel) }
+    val parallax by rememberGyroParallax()
+    val particles = remember { generateHoloParticles(24) }
+
+    // Monotonic clock (seconds) driving 60fps+ shader uniforms, packets, sparks & particles
+    var animTimeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var startNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (startNanos == 0L) startNanos = now
+                animTimeSec = ((now - startNanos) / 1_000_000_000.0).toFloat()
+            }
+        }
+    }
+
     // Chromatic palette morph matching the active voice persona
     val personaAccent by animateColorAsState(
-        targetValue = if (isMaleAvatar) Color(0xFF6366F1) else Color(0xFF00D2FF),
+        targetValue = if (isMaleAvatar) HologramPalette.MaleIndigo else HologramPalette.SoulCyan,
         animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
         label = "persona_accent_morph"
     )
     val personaSecondary by animateColorAsState(
-        targetValue = if (isMaleAvatar) Color(0xFF38BDF8) else Color(0xFFE879F9),
+        targetValue = if (isMaleAvatar) HologramPalette.MemorySapphire else HologramPalette.FemalePearl,
         animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
         label = "persona_secondary_morph"
     )
 
+    // Trigger ripple + brief chromatic split + auto-dismissing status chip on persona switch
     LaunchedEffect(isMaleAvatar) {
         if (firstRender) {
             firstRender = false
@@ -158,17 +164,18 @@ fun HomeScreen(
     val statusText = when {
         !transientError.isNullOrBlank() -> transientError.uppercase()
         !hasApiKey -> "ADD API KEY IN SETTINGS"
-        else -> effectiveState.statusLabel().uppercase()
+        else -> orbState.statusLabel().uppercase()
     }
 
-    val ctaLabel = when (effectiveState) {
-        OrbState.STANDBY -> "Start talking"
-        OrbState.LISTENING -> "Listening…"
-        OrbState.THINKING -> "Thinking…"
-        OrbState.SPEAKING -> "Speaking…"
+    val ctaLabel = when (jarvisState) {
+        is JarvisState.Standby -> "Start talking"
+        is JarvisState.Listening -> "Listening…"
+        is JarvisState.Thinking -> "Thinking…"
+        is JarvisState.Speaking -> "Speaking…"
+        is JarvisState.ExecutingSkill -> "Executing…"
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "jarvis_home_anim")
+    val infiniteTransition = rememberInfiniteTransition(label = "jarvis_holo_anim")
     val ringRotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
@@ -188,24 +195,63 @@ fun HomeScreen(
         label = "status_dot_pulse"
     )
 
-    val avatarScale = 1f + (effectiveAudio.coerceIn(0f, 1f) * 0.06f)
+    // Harmonic breathing scale in STANDBY + voice-reactive scale during LISTENING/SPEAKING
+    val breathing = 1f + sin(animTimeSec * 1.9f) * 0.014f
+    val avatarScale = breathing + (audioLevel.coerceIn(0f, 1f) * 0.055f)
+    val scanSpeed = when (jarvisState) {
+        is JarvisState.Thinking, is JarvisState.ExecutingSkill -> 10.5f
+        is JarvisState.Listening, is JarvisState.Speaking -> 6.8f
+        is JarvisState.Standby -> 3.6f
+    }
+    val aberrationAmount = if (rippleProgress.value < 0.85f) (1f - rippleProgress.value) * 1.1f else 0.06f
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF0B162A), BgMid, BgDeep),
-                    center = Offset(720f, 480f),
+                    colors = listOf(Color(0xFF0A1426), HologramPalette.DeepCore, HologramPalette.VoidObsidian),
+                    center = Offset(720f, 460f),
                     radius = 1250f
                 )
             )
     ) {
-        // Ambient radial glows (behind avatar and bottom buttons)
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // Layer 1: Parallax spatial depth grid + star-field + ambient radial glows
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = parallax.x * 8f
+                    translationY = parallax.y * 6f
+                }
+        ) {
+            // Ultra-faint holographic perspective grid
+            val step = 42.dp.toPx()
+            var gx = 0f
+            while (gx < size.width) {
+                drawLine(
+                    color = HologramPalette.MemorySapphire.copy(alpha = 0.035f),
+                    start = Offset(gx, 0f),
+                    end = Offset(gx, size.height),
+                    strokeWidth = 0.6.dp.toPx()
+                )
+                gx += step
+            }
+            var gy = 0f
+            while (gy < size.height) {
+                drawLine(
+                    color = HologramPalette.MemorySapphire.copy(alpha = 0.030f),
+                    start = Offset(0f, gy),
+                    end = Offset(size.width, gy),
+                    strokeWidth = 0.6.dp.toPx()
+                )
+                gy += step
+            }
+
+            // Ambient radial glows
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Cyan.copy(alpha = 0.22f), Color.Transparent),
+                    colors = listOf(personaAccent.copy(alpha = 0.22f), Color.Transparent),
                     center = Offset(size.width * 0.74f, size.height * 0.29f),
                     radius = size.width * 0.56f
                 ),
@@ -214,20 +260,20 @@ fun HomeScreen(
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(BlueBright.copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(HologramPalette.CtaCyan.copy(alpha = 0.14f), Color.Transparent),
                     center = Offset(size.width * 0.22f, size.height * 0.94f),
-                    radius = size.width * 0.52f
+                    radius = size.width * 0.50f
                 ),
-                radius = size.width * 0.52f,
+                radius = size.width * 0.50f,
                 center = Offset(size.width * 0.22f, size.height * 0.94f)
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Purple.copy(alpha = 0.20f), Color.Transparent),
+                    colors = listOf(personaSecondary.copy(alpha = 0.18f), Color.Transparent),
                     center = Offset(size.width * 0.80f, size.height * 0.93f),
-                    radius = size.width * 0.54f
+                    radius = size.width * 0.52f
                 ),
-                radius = size.width * 0.54f,
+                radius = size.width * 0.52f,
                 center = Offset(size.width * 0.80f, size.height * 0.93f)
             )
         }
@@ -251,7 +297,7 @@ fun HomeScreen(
                     text = "JARVIS",
                     style = TextStyle(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Cyan, Color(0xFF5B8CFF), Purple)
+                            colors = listOf(HologramPalette.SoulCyan, Color(0xFF5B8CFF), HologramPalette.SoulViolet)
                         ),
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Medium,
@@ -263,76 +309,112 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xB80C1222))
-                        .border(1.dp, Color(0x4782AFFF), RoundedCornerShape(50))
-                        .clickable(onClick = onOpenSettings)
+                        .background(HologramPalette.GlassSurface)
+                        .border(0.75.dp, Color(0x4782AFFF), RoundedCornerShape(50))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenSettings()
+                        }
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Settings",
-                        color = Color(0xFFF1F5F9),
+                        color = HologramPalette.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            // 2. Main Hero Section (Left 4 cards + glowing curves + right holographic avatar)
+            // 2. Main Hero Section (Anatomical Bezier pathways + living hologram + 4 nodes)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(276.dp)
+                    .height(294.dp)
             ) {
-                // Connecting curved glowing lines from each card's + dot to the avatar center
+                // Anatomical Bezier pathways with traveling data packets / synaptic sparks
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val startX = 146.dp.toPx()
                     val endX = size.width * 0.56f
-                    val targetY = size.height * 0.5f
-
-                    val cardYs = listOf(
-                        size.height * 0.145f,
-                        size.height * 0.382f,
-                        size.height * 0.618f,
-                        size.height * 0.855f
+                    // Anatomical anchors: MEMORY(chest), SKILLS(arms), SOUL(crown), SYSTEM(base)
+                    val targetYs = listOf(
+                        size.height * 0.44f, // MEMORY -> Chest/Core
+                        size.height * 0.54f, // SKILLS -> Arms/Reach
+                        size.height * 0.25f, // SOUL -> Crown/Head
+                        size.height * 0.68f  // SYSTEM -> Spine/Base
                     )
-                    val lineColors = listOf(CyanLight, Amber, Purple, Gold)
+                    val cardYs = listOf(
+                        size.height * 0.135f,
+                        size.height * 0.365f,
+                        size.height * 0.595f,
+                        size.height * 0.825f
+                    )
+                    val lineColors = listOf(
+                        HologramPalette.MemorySapphire,
+                        HologramPalette.SkillsEmerald,
+                        HologramPalette.SoulViolet,
+                        HologramPalette.SystemIceWhite
+                    )
 
-                    cardYs.forEachIndexed { idx, sy ->
-                        val offsetY = (idx - 1.5f) * 6.dp.toPx()
-                        val path = Path().apply {
-                            moveTo(startX, sy)
-                            cubicTo(
-                                startX + 28.dp.toPx(), sy,
-                                endX - 24.dp.toPx(), targetY + offsetY,
-                                endX, targetY + offsetY
-                            )
-                        }
-                        // Soft outer glow
-                        drawPath(
-                            path = path,
-                            color = lineColors[idx].copy(alpha = 0.25f),
-                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                        // Crisp inner beam
-                        drawPath(
-                            path = path,
-                            color = lineColors[idx].copy(alpha = 0.90f),
-                            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                        )
+                    val packetSpeed = when (jarvisState) {
+                        is JarvisState.Thinking -> 1.15f
+                        is JarvisState.ExecutingSkill -> 1.45f
+                        is JarvisState.Listening, is JarvisState.Speaking -> 0.72f
+                        is JarvisState.Standby -> 0.34f
                     }
 
-                    // Converging anchor node
-                    drawCircle(
-                        color = CyanLight.copy(alpha = 0.35f),
-                        radius = 7.dp.toPx(),
-                        center = Offset(endX, targetY)
-                    )
-                    drawCircle(
-                        color = CyanLight,
-                        radius = 2.8.dp.toPx(),
-                        center = Offset(endX, targetY)
-                    )
+                    cardYs.forEachIndexed { idx, sy ->
+                        val ty = targetYs[idx]
+                        val p0 = Offset(startX, sy)
+                        val p1 = Offset(startX + 30.dp.toPx(), sy)
+                        val p2 = Offset(endX - 24.dp.toPx(), ty)
+                        val p3 = Offset(endX, ty)
+
+                        val path = Path().apply {
+                            moveTo(p0.x, p0.y)
+                            cubicTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+                        }
+                        val col = lineColors[idx]
+                        val dim = if (jarvisState is JarvisState.ExecutingSkill && idx != 1) 0.42f else 1f
+
+                        // Volumetric outer filament glow
+                        drawPath(
+                            path = path,
+                            color = col.copy(alpha = 0.22f * dim),
+                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        // Sharp inner optical fiber
+                        drawPath(
+                            path = path,
+                            color = col.copy(alpha = 0.88f * dim),
+                            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                        )
+
+                        // Traveling data packet / bi-directional synaptic spark
+                        val forwardT = (animTimeSec * packetSpeed + idx * 0.27f) % 1f
+                        val pkt = cubicBezierPoint(p0, p1, p2, p3, forwardT)
+                        drawCircle(
+                            color = col.copy(alpha = 0.45f * dim),
+                            radius = 5.5.dp.toPx(),
+                            center = pkt
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.95f * dim),
+                            radius = 2.0.dp.toPx(),
+                            center = pkt
+                        )
+
+                        if (jarvisState is JarvisState.Thinking && (idx == 0 || idx == 2)) {
+                            val reverseT = 1f - ((animTimeSec * packetSpeed * 1.2f + idx * 0.4f) % 1f)
+                            val spark = cubicBezierPoint(p0, p1, p2, p3, reverseT)
+                            drawCircle(
+                                color = HologramPalette.SoulCyan.copy(alpha = 0.9f),
+                                radius = 2.6.dp.toPx(),
+                                center = spark
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -340,41 +422,62 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left column: 4 stacked module cards
+                    // Left column: 4 frosted glass neural engine cards with micro-telemetry
                     Column(
-                        modifier = Modifier.width(146.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .width(148.dp)
+                            .offset { IntOffset((parallax.x * -5f).roundToInt(), (parallax.y * -4f).roundToInt()) },
+                        verticalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
                         ModuleCard(
                             label = "MEMORY",
-                            accent = CyanLight,
+                            telemetry = "MEM: ACTIVE",
+                            accent = HologramPalette.MemorySapphire,
                             icon = ModuleIcon.MEMORY,
-                            onClick = onOpenMemory
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenMemory()
+                            }
                         )
                         ModuleCard(
                             label = "SKILLS",
-                            accent = Amber,
+                            telemetry = "ARMED",
+                            accent = HologramPalette.SkillsEmerald,
                             icon = ModuleIcon.SKILLS,
-                            onClick = onOpenSkills
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSkills()
+                            }
                         )
                         ModuleCard(
                             label = "SOUL",
-                            accent = Purple,
+                            telemetry = "SYNC 99%",
+                            accent = HologramPalette.SoulViolet,
                             icon = ModuleIcon.SOUL,
-                            onClick = onOpenSoul
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSoul()
+                            }
                         )
                         ModuleCard(
                             label = "SYSTEM",
-                            accent = Gold,
+                            telemetry = "BASE OK",
+                            accent = HologramPalette.SystemIceWhite,
                             icon = ModuleIcon.SYSTEM,
-                            onClick = onOpenSettings
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSettings()
+                            }
                         )
                     }
 
-                    // Right side: Central glowing holographic AI avatar with broken HUD rings + Female/Male switch
+                    // Right side: Living Holographic AI Avatar + HUD rings + AGSL Shader + Female/Male switch
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.offset {
+                            IntOffset((parallax.x * 12f).roundToInt(), (parallax.y * 8f).roundToInt())
+                        }
                     ) {
                         Box(
                             modifier = Modifier
@@ -382,15 +485,30 @@ fun HomeScreen(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    onClick = onOrbTap
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOrbTap()
+                                    }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            // Outer & inner broken concentric circular HUD rings
+                            // Outer & inner HUD rings + voice-reactive concentric ripples + harmonic switch ripple
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val outerRadius = size.minDimension * 0.48f
                                 val innerRadius = size.minDimension * 0.41f
                                 val center = Offset(size.width / 2f, size.height / 2f)
+
+                                // Voice-reactive concentric ripples during LISTENING / SPEAKING
+                                if (jarvisState is JarvisState.Listening || jarvisState is JarvisState.Speaking) {
+                                    val amp = audioLevel.coerceIn(0.08f, 1f)
+                                    val ripple1 = (animTimeSec * 0.9f) % 1f
+                                    drawCircle(
+                                        color = personaAccent.copy(alpha = (1f - ripple1) * (0.35f + amp * 0.35f)),
+                                        radius = size.minDimension * (0.32f + ripple1 * (0.18f + amp * 0.08f)),
+                                        center = center,
+                                        style = Stroke(width = 1.4.dp.toPx())
+                                    )
+                                }
 
                                 rotate(degrees = ringRotation, pivot = center) {
                                     val outerTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
@@ -414,7 +532,6 @@ fun HomeScreen(
                                         size = outerSize,
                                         style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
                                     )
-                                    // Tiny glowing orbital nodes
                                     val nodeAngleRad = (210.0 * PI / 180.0).toFloat()
                                     drawCircle(
                                         color = Color(0xFFBAE6FD),
@@ -430,7 +547,7 @@ fun HomeScreen(
                                     val innerTopLeft = Offset(center.x - innerRadius, center.y - innerRadius)
                                     val innerSize = Size(innerRadius * 2f, innerRadius * 2f)
                                     drawArc(
-                                        color = CyanLight.copy(alpha = 0.35f),
+                                        color = HologramPalette.MemorySapphire.copy(alpha = 0.35f),
                                         startAngle = 100f,
                                         sweepAngle = 80f,
                                         useCenter = false,
@@ -439,7 +556,7 @@ fun HomeScreen(
                                         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
                                     )
                                     drawArc(
-                                        color = Purple.copy(alpha = 0.32f),
+                                        color = HologramPalette.SoulViolet.copy(alpha = 0.34f),
                                         startAngle = 290f,
                                         sweepAngle = 70f,
                                         useCenter = false,
@@ -448,11 +565,12 @@ fun HomeScreen(
                                         style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
                                     )
                                 }
+
                                 // Harmonic bridge ripple expanding outward during persona shift
                                 val r = rippleProgress.value
                                 if (r < 0.99f) {
                                     drawCircle(
-                                        color = personaSecondary.copy(alpha = (1f - r) * 0.55f),
+                                        color = personaSecondary.copy(alpha = (1f - r) * 0.58f),
                                         radius = size.minDimension * (0.34f + r * 0.22f),
                                         center = center,
                                         style = Stroke(width = (2.4f * (1f - r) + 0.6f).dp.toPx())
@@ -460,12 +578,25 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Holographic AI avatar image (Female / Male) with smooth transparent dissolve + scale animation
+                            // Living holographic avatar with AGSL RuntimeShader (API 33+) & smooth dissolve
                             Box(
                                 modifier = Modifier
                                     .size(146.dp)
                                     .scale(avatarScale)
-                                    .clip(CircleShape),
+                                    .clip(CircleShape)
+                                    .graphicsLayer {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            renderEffect = HologramShader
+                                                .buildRenderEffect(
+                                                    widthPx = size.width,
+                                                    heightPx = size.height,
+                                                    timeSec = animTimeSec,
+                                                    scanSpeed = scanSpeed,
+                                                    aberration = aberrationAmount
+                                                )
+                                                .asComposeRenderEffect()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 AnimatedContent(
@@ -497,7 +628,35 @@ fun HomeScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                                // Soft radial vignette so avatar blends seamlessly into dark navy background
+
+                                // Drifting holographic micro-particles + fallback scanline sweep for API < 33
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    for (p in particles) {
+                                        val py = (1f - ((animTimeSec * p.speed + p.yFrac) % 1f)) * size.height
+                                        val px = (p.xFrac + sin(animTimeSec * 1.4f + p.phase) * 0.03f) * size.width
+                                        drawCircle(
+                                            color = personaAccent.copy(alpha = 0.42f),
+                                            radius = p.sizeDp.dp.toPx(),
+                                            center = Offset(px, py)
+                                        )
+                                    }
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                        val sweepY = ((animTimeSec * 0.22f) % 1f) * size.height
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    personaAccent.copy(alpha = 0.16f),
+                                                    Color.Transparent
+                                                ),
+                                                startY = sweepY - 18f,
+                                                endY = sweepY + 18f
+                                            )
+                                        )
+                                    }
+                                }
+
+                                // Soft radial vignette for seamless blend into Void Obsidian
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -506,8 +665,8 @@ fun HomeScreen(
                                                 colorStops = arrayOf(
                                                     0.0f to Color.Transparent,
                                                     0.64f to Color.Transparent,
-                                                    0.90f to BgDeep.copy(alpha = 0.72f),
-                                                    1.0f to BgDeep
+                                                    0.90f to HologramPalette.VoidObsidian.copy(alpha = 0.72f),
+                                                    1.0f to HologramPalette.VoidObsidian
                                                 )
                                             )
                                         )
@@ -522,7 +681,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(Color(0xCC0A0F1D))
-                                .border(1.dp, Cyan.copy(alpha = 0.34f), RoundedCornerShape(50))
+                                .border(0.75.dp, personaAccent.copy(alpha = 0.40f), RoundedCornerShape(50))
                                 .padding(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -530,6 +689,7 @@ fun HomeScreen(
                                 label = "FEMALE",
                                 selected = !isMaleAvatar,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     isMaleAvatar = false
                                     uiPrefs.edit().putBoolean("avatar_is_male", false).apply()
                                 }
@@ -538,6 +698,7 @@ fun HomeScreen(
                                 label = "MALE",
                                 selected = isMaleAvatar,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     isMaleAvatar = true
                                     uiPrefs.edit().putBoolean("avatar_is_male", true).apply()
                                 }
@@ -553,8 +714,9 @@ fun HomeScreen(
                                 text = "Voice persona updated",
                                 color = personaSecondary,
                                 fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.6.sp,
+                                letterSpacing = 0.5.sp,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
@@ -562,7 +724,7 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Status Indicator Pill (Below Hero)
+            // 3. Status Indicator Pill
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -570,8 +732,8 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xC70E1324))
-                        .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(50))
+                        .background(HologramPalette.GlassSurface)
+                        .border(0.75.dp, HologramPalette.GlassBorderSubtle, RoundedCornerShape(50))
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -579,19 +741,24 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .size(7.dp)
-                            .alpha(if (effectiveState == OrbState.STANDBY) dotPulse else 1f)
+                            .alpha(if (orbState == OrbState.STANDBY) dotPulse else 1f)
                             .clip(CircleShape)
                             .background(
                                 when {
                                     !transientError.isNullOrBlank() -> Color(0xFFF87171)
-                                    effectiveState == OrbState.SPEAKING -> Purple
-                                    else -> Cyan
+                                    orbState == OrbState.SPEAKING -> HologramPalette.SoulViolet
+                                    else -> personaAccent
                                 }
                             )
                     )
                     Text(
                         text = statusText,
-                        color = if (!transientError.isNullOrBlank() || !hasApiKey) TextLight else TextMuted,
+                        color = if (!transientError.isNullOrBlank() || !hasApiKey) {
+                            HologramPalette.TextPrimary
+                        } else {
+                            HologramPalette.TextMuted
+                        },
+                        fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.6.sp
@@ -604,8 +771,8 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xB80A0F1D))
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+                    .background(HologramPalette.GlassSurface)
+                    .border(0.75.dp, HologramPalette.GlassBorderSubtle, RoundedCornerShape(18.dp))
                     .padding(horizontal = 20.dp, vertical = 22.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -615,14 +782,14 @@ fun HomeScreen(
                 ) {
                     Text(
                         text = "Neural memory",
-                        color = TextLight,
+                        color = HologramPalette.TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "See what your assistant remembers, as a 3D brain.",
-                        color = TextMuted,
+                        color = HologramPalette.TextMuted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         textAlign = TextAlign.Center,
@@ -637,7 +804,10 @@ fun HomeScreen(
                                     colors = listOf(Color(0xFF00C6FF), Color(0xFFB026FF))
                                 )
                             )
-                            .clickable(onClick = onOpenMemory)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenMemory()
+                            }
                             .padding(horizontal = 28.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -651,7 +821,7 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Primary CTA Button
+            // 5. Primary Bottom Voice Dock CTA Button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -659,11 +829,18 @@ fun HomeScreen(
                     .clip(RoundedCornerShape(50))
                     .background(
                         Brush.horizontalGradient(
-                            colors = listOf(BlueBright, Violet, Magenta)
+                            colors = listOf(
+                                HologramPalette.CtaCyan,
+                                HologramPalette.CtaViolet,
+                                HologramPalette.CtaMagenta
+                            )
                         )
                     )
-                    .border(1.dp, Color(0x47FFFFFF), RoundedCornerShape(50))
-                    .clickable(onClick = onOrbTap),
+                    .border(0.75.dp, Color(0x4DFFFFFF), RoundedCornerShape(50))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOrbTap()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -700,7 +877,8 @@ private fun AvatarModePill(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else TextMuted,
+            color = if (selected) Color.White else HologramPalette.TextMuted,
+            fontFamily = FontFamily.Monospace,
             fontSize = 9.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp
@@ -711,6 +889,7 @@ private fun AvatarModePill(
 @Composable
 private fun ModuleCard(
     label: String,
+    telemetry: String,
     accent: Color,
     icon: ModuleIcon,
     onClick: () -> Unit
@@ -719,41 +898,51 @@ private fun ModuleCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(56.dp)
                 .clip(RoundedCornerShape(13.dp))
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(accent.copy(alpha = 0.16f), CardFill)
+                        colors = listOf(accent.copy(alpha = 0.14f), HologramPalette.GlassSurface)
                     )
                 )
-                .border(1.dp, accent.copy(alpha = 0.62f), RoundedCornerShape(13.dp))
+                .border(0.75.dp, accent.copy(alpha = 0.62f), RoundedCornerShape(13.dp))
                 .clickable(onClick = onClick)
                 .padding(start = 7.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(35.dp)
+                    .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = 0.24f))
-                    .border(1.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(10.dp)),
+                    .background(accent.copy(alpha = 0.22f))
+                    .border(0.75.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 ModuleVectorIcon(icon = icon, color = accent)
             }
 
-            Text(
-                text = label,
-                color = Color(0xFFE2E8F0),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.sp,
-                maxLines = 1
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = label,
+                    color = HologramPalette.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.9.sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = telemetry,
+                    color = accent.copy(alpha = 0.85f),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 8.sp,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
+                )
+            }
         }
 
-        // Small glowing "+" dot on the right edge
+        // Small glowing "+" connection node on the right edge
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -766,7 +955,7 @@ private fun ModuleCard(
         ) {
             Text(
                 text = "+",
-                color = BgDeep,
+                color = HologramPalette.VoidObsidian,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 8.sp
@@ -784,7 +973,6 @@ private fun ModuleVectorIcon(icon: ModuleIcon, color: Color) {
 
         when (icon) {
             ModuleIcon.MEMORY -> {
-                // Network / hierarchy tree icon
                 val top = Offset(w * 0.5f, h * 0.22f)
                 val mid = Offset(w * 0.5f, h * 0.52f)
                 val left = Offset(w * 0.22f, h * 0.78f)
@@ -798,7 +986,6 @@ private fun ModuleVectorIcon(icon: ModuleIcon, color: Color) {
             }
 
             ModuleIcon.SKILLS -> {
-                // Lightning bolt icon
                 val bolt = Path().apply {
                     moveTo(w * 0.56f, h * 0.10f)
                     lineTo(w * 0.18f, h * 0.55f)
@@ -812,7 +999,6 @@ private fun ModuleVectorIcon(icon: ModuleIcon, color: Color) {
             }
 
             ModuleIcon.SOUL -> {
-                // Heart icon
                 val heart = Path().apply {
                     moveTo(w * 0.5f, h * 0.84f)
                     cubicTo(w * 0.10f, h * 0.58f, w * 0.08f, h * 0.20f, w * 0.34f, h * 0.20f)
@@ -825,7 +1011,6 @@ private fun ModuleVectorIcon(icon: ModuleIcon, color: Color) {
             }
 
             ModuleIcon.SYSTEM -> {
-                // Gear icon
                 val center = Offset(w * 0.5f, h * 0.5f)
                 val outerR = w * 0.42f
                 val innerR = w * 0.29f
