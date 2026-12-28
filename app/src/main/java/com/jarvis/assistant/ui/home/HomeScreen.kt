@@ -1,7 +1,7 @@
 package com.jarvis.assistant.ui.home
 
 import android.content.Context
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,6 +9,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -410,7 +415,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Holographic AI avatar image (Female / Male) with smooth crossfade
+                            // Holographic AI avatar image (Female / Male) with smooth transparent dissolve + scale animation
                             Box(
                                 modifier = Modifier
                                     .size(146.dp)
@@ -418,10 +423,21 @@ fun HomeScreen(
                                     .clip(CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Crossfade(
+                                AnimatedContent(
                                     targetState = isMaleAvatar,
-                                    animationSpec = tween(durationMillis = 320),
-                                    label = "avatar_gender_fade"
+                                    transitionSpec = {
+                                        (fadeIn(animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)) +
+                                            scaleIn(
+                                                initialScale = 0.90f,
+                                                animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                                            )) togetherWith
+                                            (fadeOut(animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)) +
+                                                scaleOut(
+                                                    targetScale = 1.08f,
+                                                    animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
+                                                ))
+                                    },
+                                    label = "avatar_gender_dissolve"
                                 ) { male ->
                                     Image(
                                         painter = painterResource(
