@@ -294,6 +294,7 @@ class LiveVoiceSession(
     fun isQuietPaused(): Boolean = quietPaused
 
     fun isSilentInCallSession(): Boolean = inSilentUserCallMode
+    fun awaitPlaybackDrain(timeoutMs: Long = 10_000L): Boolean = pcmPlayer.awaitDrain(timeoutMs)
     fun getLastTurnLatencyMs(): Long = lastTurnLatencyMs
     fun getAudioUnderrunCount(): Int = pcmPlayer.getUnderrunCount()
 

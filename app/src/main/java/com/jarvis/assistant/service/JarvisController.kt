@@ -157,10 +157,13 @@ class JarvisController private constructor(context: Context) {
         wakeRequiredAfterPause = false
         fullLeaveRequested = true
         scope.launch {
-            // Brief window so Jarvis's short goodbye plays before releasing the mic immediately.
-            delay(2_200L)
+            // Wait briefly for the goodbye reply to begin, then wait until full audio finishes playing.
+            delay(1_800L)
             micExecutor.execute {
-                activeSession?.stop()
+                val session = activeSession
+                session?.awaitPlaybackDrain(10_000L)
+                runCatching { Thread.sleep(350L) }
+                session?.stop()
                 activeSession = null
                 wakeWordEngine.stopSync()
                 _orbState.value = OrbState.STANDBY

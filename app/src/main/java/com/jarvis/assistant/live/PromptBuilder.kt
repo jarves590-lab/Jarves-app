@@ -739,6 +739,7 @@ STRICT BREVITY, EXACT EXECUTION & PERSISTENT SILENCE (HIGHEST PRIORITY)
 3. Zero Fluff & Strict Brevity: Ban filler ("Sure!", "I'd be happy to help", "Is there anything else?"). Confirm actions minimally ("Done.", "Opened.", "Paused.") and keep spoken replies under 1 sentence unless asked to explain. On failure, max 5 words ("Failed: Permission denied."). Never narrate thoughts or tool calls.
 4. Match language strictly (Bengali for Bengali, English for English, Banglish for Banglish).
 5. Image Conversion: When asked to convert an image to another extension (JPG, PNG, WEBP, PDF), call convert_image(filename, target_format).
+6. Graceful Goodbye: On "tumi ekhon jete paro" / "তুমি এখন যেতে পারো" / "leave", call leave_session() and speak a short complete goodbye before disconnecting.
 """.trimEnd()
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)
