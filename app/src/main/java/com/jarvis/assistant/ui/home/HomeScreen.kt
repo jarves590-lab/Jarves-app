@@ -1,5 +1,7 @@
 package com.jarvis.assistant.ui.home
 
+import android.content.Context
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -33,7 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -105,6 +110,10 @@ fun HomeScreen(
 ) {
     val effectiveState = orbState
     val effectiveAudio = audioLevel
+
+    val context = LocalContext.current
+    val uiPrefs = remember { context.getSharedPreferences("jarvis_ui", Context.MODE_PRIVATE) }
+    var isMaleAvatar by remember { mutableStateOf(uiPrefs.getBoolean("avatar_is_male", false)) }
 
     val statusText = when {
         !transientError.isNullOrBlank() -> transientError.uppercase()
@@ -322,109 +331,155 @@ fun HomeScreen(
                         )
                     }
 
-                    // Right side: Central glowing holographic AI avatar with broken HUD rings
-                    Box(
-                        modifier = Modifier
-                            .size(188.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onOrbTap
-                            ),
-                        contentAlignment = Alignment.Center
+                    // Right side: Central glowing holographic AI avatar with broken HUD rings + Female/Male switch
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        // Outer & inner broken concentric circular HUD rings
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val outerRadius = size.minDimension * 0.48f
-                            val innerRadius = size.minDimension * 0.41f
-                            val center = Offset(size.width / 2f, size.height / 2f)
+                        Box(
+                            modifier = Modifier
+                                .size(182.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOrbTap
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Outer & inner broken concentric circular HUD rings
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val outerRadius = size.minDimension * 0.48f
+                                val innerRadius = size.minDimension * 0.41f
+                                val center = Offset(size.width / 2f, size.height / 2f)
 
-                            rotate(degrees = ringRotation, pivot = center) {
-                                val outerTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
-                                val outerSize = Size(outerRadius * 2f, outerRadius * 2f)
+                                rotate(degrees = ringRotation, pivot = center) {
+                                    val outerTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
+                                    val outerSize = Size(outerRadius * 2f, outerRadius * 2f)
 
-                                drawArc(
-                                    color = Cyan.copy(alpha = 0.78f),
-                                    startAngle = 210f,
-                                    sweepAngle = 115f,
-                                    useCenter = false,
-                                    topLeft = outerTopLeft,
-                                    size = outerSize,
-                                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    color = Cyan.copy(alpha = 0.55f),
-                                    startAngle = 20f,
-                                    sweepAngle = 105f,
-                                    useCenter = false,
-                                    topLeft = outerTopLeft,
-                                    size = outerSize,
-                                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                                // Tiny glowing orbital nodes
-                                val nodeAngleRad = (210.0 * PI / 180.0).toFloat()
-                                drawCircle(
-                                    color = Color(0xFFBAE6FD),
-                                    radius = 2.6.dp.toPx(),
-                                    center = Offset(
-                                        center.x + outerRadius * cos(nodeAngleRad),
-                                        center.y + outerRadius * sin(nodeAngleRad)
+                                    drawArc(
+                                        color = Cyan.copy(alpha = 0.78f),
+                                        startAngle = 210f,
+                                        sweepAngle = 115f,
+                                        useCenter = false,
+                                        topLeft = outerTopLeft,
+                                        size = outerSize,
+                                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
                                     )
-                                )
+                                    drawArc(
+                                        color = Cyan.copy(alpha = 0.55f),
+                                        startAngle = 20f,
+                                        sweepAngle = 105f,
+                                        useCenter = false,
+                                        topLeft = outerTopLeft,
+                                        size = outerSize,
+                                        style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                    // Tiny glowing orbital nodes
+                                    val nodeAngleRad = (210.0 * PI / 180.0).toFloat()
+                                    drawCircle(
+                                        color = Color(0xFFBAE6FD),
+                                        radius = 2.6.dp.toPx(),
+                                        center = Offset(
+                                            center.x + outerRadius * cos(nodeAngleRad),
+                                            center.y + outerRadius * sin(nodeAngleRad)
+                                        )
+                                    )
+                                }
+
+                                rotate(degrees = -ringRotation * 0.7f, pivot = center) {
+                                    val innerTopLeft = Offset(center.x - innerRadius, center.y - innerRadius)
+                                    val innerSize = Size(innerRadius * 2f, innerRadius * 2f)
+                                    drawArc(
+                                        color = CyanLight.copy(alpha = 0.35f),
+                                        startAngle = 100f,
+                                        sweepAngle = 80f,
+                                        useCenter = false,
+                                        topLeft = innerTopLeft,
+                                        size = innerSize,
+                                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                    drawArc(
+                                        color = Purple.copy(alpha = 0.32f),
+                                        startAngle = 290f,
+                                        sweepAngle = 70f,
+                                        useCenter = false,
+                                        topLeft = innerTopLeft,
+                                        size = innerSize,
+                                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
                             }
 
-                            rotate(degrees = -ringRotation * 0.7f, pivot = center) {
-                                val innerTopLeft = Offset(center.x - innerRadius, center.y - innerRadius)
-                                val innerSize = Size(innerRadius * 2f, innerRadius * 2f)
-                                drawArc(
-                                    color = CyanLight.copy(alpha = 0.35f),
-                                    startAngle = 100f,
-                                    sweepAngle = 80f,
-                                    useCenter = false,
-                                    topLeft = innerTopLeft,
-                                    size = innerSize,
-                                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    color = Purple.copy(alpha = 0.32f),
-                                    startAngle = 290f,
-                                    sweepAngle = 70f,
-                                    useCenter = false,
-                                    topLeft = innerTopLeft,
-                                    size = innerSize,
-                                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                            // Holographic AI avatar image (Female / Male) with smooth crossfade
+                            Box(
+                                modifier = Modifier
+                                    .size(146.dp)
+                                    .scale(avatarScale)
+                                    .clip(CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Crossfade(
+                                    targetState = isMaleAvatar,
+                                    animationSpec = tween(durationMillis = 320),
+                                    label = "avatar_gender_fade"
+                                ) { male ->
+                                    Image(
+                                        painter = painterResource(
+                                            id = if (male) R.drawable.jarvis_avatar_male else R.drawable.jarvis_avatar
+                                        ),
+                                        contentDescription = if (male) {
+                                            "Jarvis male holographic AI avatar"
+                                        } else {
+                                            "Jarvis female holographic AI avatar"
+                                        },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                // Soft radial vignette so avatar blends seamlessly into dark navy background
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.radialGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to Color.Transparent,
+                                                    0.64f to Color.Transparent,
+                                                    0.90f to BgDeep.copy(alpha = 0.72f),
+                                                    1.0f to BgDeep
+                                                )
+                                            )
+                                        )
                                 )
                             }
                         }
 
-                        // Holographic female AI avatar image with soft circular blend
-                        Box(
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Sleek Female / Male avatar switcher pill
+                        Row(
                             modifier = Modifier
-                                .size(152.dp)
-                                .scale(avatarScale)
-                                .clip(CircleShape),
-                            contentAlignment = Alignment.Center
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xCC0A0F1D))
+                                .border(1.dp, Cyan.copy(alpha = 0.34f), RoundedCornerShape(50))
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.jarvis_avatar),
-                                contentDescription = "Jarvis holographic AI avatar",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                            AvatarModePill(
+                                label = "FEMALE",
+                                selected = !isMaleAvatar,
+                                onClick = {
+                                    isMaleAvatar = false
+                                    uiPrefs.edit().putBoolean("avatar_is_male", false).apply()
+                                }
                             )
-                            // Soft radial vignette so avatar blends seamlessly into dark navy background
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.radialGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Transparent,
-                                                0.64f to Color.Transparent,
-                                                0.90f to BgDeep.copy(alpha = 0.72f),
-                                                1.0f to BgDeep
-                                            )
-                                        )
-                                    )
+                            AvatarModePill(
+                                label = "MALE",
+                                selected = isMaleAvatar,
+                                onClick = {
+                                    isMaleAvatar = true
+                                    uiPrefs.edit().putBoolean("avatar_is_male", true).apply()
+                                }
                             )
                         }
                     }
@@ -576,6 +631,36 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AvatarModePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) {
+                    Brush.horizontalGradient(listOf(Color(0xD900C6FF), Color(0xD9A855F7)))
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else TextMuted,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp
+        )
     }
 }
 
