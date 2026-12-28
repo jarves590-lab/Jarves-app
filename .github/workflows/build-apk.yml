@@ -33,9 +33,16 @@ jobs:
       - name: Run Unit Tests and Build Debug APK
         run: |
           chmod +x gradlew
-          if ! ./gradlew testDebugUnitTest assembleDebug --stacktrace; then
+          set +e
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee gradle-build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^e: |FAILED|FAILURE:|Unresolved reference|Compilation error|Exception' gradle-build.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
-            exit 1
+            exit "$rc"
           fi
           cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
 
