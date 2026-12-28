@@ -20,6 +20,7 @@ import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -797,7 +798,7 @@ class ToolDispatcher(
             parsed.get("name")?.asString.orEmpty().ifBlank { null }
         } ?: return fail("video_api_error", "Could not reach Gemini video API. Check network and API key.")
 
-        if (opName.isBlank()) {
+        if (opName.isNullOrBlank()) {
             return fail("video_api_error", "Gemini returned no operation ID for video generation.")
         }
 
@@ -1844,7 +1845,7 @@ class ToolDispatcher(
     private fun handleTouchMode(enabled: Boolean, notifyOwner: Boolean): JsonObject {
         // Persist preference flag in memory
         val note = if (enabled) "Intruder/Touch Mode ENABLED. Notify owner: $notifyOwner" else "Intruder/Touch Mode DISABLED."
-        memoryVault.remember(note, "preference", null, null)
+        memoryVault.remember(note, MemoryLayer.SEMANTIC, "preference", null)
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("enabled", enabled)
