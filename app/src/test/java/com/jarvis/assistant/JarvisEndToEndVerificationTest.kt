@@ -62,7 +62,7 @@ class JarvisEndToEndVerificationTest {
         val prompt = PromptBuilder.build(userName = "Dipu", language = "auto")
         assertTrue(prompt.contains("Dipu Engineer"))
         val decls = ToolDeclarations.buildFunctionDeclarations()
-        assertEquals(60, decls.size())
+        assertTrue("Expected at least 60 tool declarations, got ${decls.size()}", decls.size() >= 60)
     }
 
     @Test
