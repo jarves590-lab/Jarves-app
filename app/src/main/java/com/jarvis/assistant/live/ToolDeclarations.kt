@@ -512,6 +512,7 @@ object ToolDeclarations {
                         "action" to prop("string", "Action: check, optimize, or status")
                     )
                 )
+            )
             add(
                 decl(
                     "web_reader",
@@ -834,32 +835,6 @@ object ToolDeclarations {
                     required = listOf("destination")
                 )
             )
-        }
-    }
-
-    private fun decl(
-        name: String,
-        description: String,
-        props: Map<String, JsonObject> = emptyMap(),
-        required: List<String> = emptyList()
-    ): JsonObject {
-        return JsonObject().apply {
-            addProperty("name", name)
-            addProperty("description", description)
-            if (props.isNotEmpty()) {
-                val params = JsonObject().apply {
-                    addProperty("type", "object")
-                    val propObj = JsonObject()
-                    for ((k, v) in props) propObj.add(k, v)
-                    add("properties", propObj)
-                    if (required.isNotEmpty()) {
-                        val reqArr = JsonArray()
-                        required.forEach { reqArr.add(it) }
-                        add("required", reqArr)
-                    }
-                }
-                add("parameters", params)
-            }
 
             add(
                 decl(
@@ -953,6 +928,33 @@ object ToolDeclarations {
                     props = emptyMap()
                 )
             )
+        }
+    }
+
+    private fun decl(
+        name: String,
+        description: String,
+        props: Map<String, JsonObject> = emptyMap(),
+        required: List<String> = emptyList()
+    ): JsonObject {
+        return JsonObject().apply {
+            addProperty("name", name)
+            addProperty("description", description)
+            if (props.isNotEmpty()) {
+                val params = JsonObject().apply {
+                    addProperty("type", "object")
+                    val propObj = JsonObject()
+                    for ((k, v) in props) propObj.add(k, v)
+                    add("properties", propObj)
+                    if (required.isNotEmpty()) {
+                        val reqArr = JsonArray()
+                        required.forEach { reqArr.add(it) }
+                        add("required", reqArr)
+                    }
+                }
+                add("parameters", params)
+            }
+
         }
     }
 
