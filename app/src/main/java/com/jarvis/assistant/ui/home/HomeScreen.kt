@@ -299,18 +299,58 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "JARVIS",
-                    style = TextStyle(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(HologramPalette.SoulCyan, Color(0xFF5B8CFF), HologramPalette.SoulViolet)
-                        ),
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 21.sp,
-                        letterSpacing = 5.sp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(26.dp)) {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val r = size.minDimension * 0.44f
+                        val hex = Path().apply {
+                            for (i in 0 until 6) {
+                                val a = ((i * 60.0 - 90.0) * PI / 180.0).toFloat()
+                                val px = cx + r * cos(a)
+                                val py = cy + r * sin(a)
+                                if (i == 0) moveTo(px, py) else lineTo(px, py)
+                            }
+                            close()
+                        }
+                        drawPath(
+                            path = hex,
+                            brush = Brush.linearGradient(
+                                listOf(HologramPalette.SoulCyan, HologramPalette.SoulViolet)
+                            ),
+                            style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
+                        )
+                        val diamond = Path().apply {
+                            moveTo(cx, cy - r * 0.48f)
+                            lineTo(cx + r * 0.40f, cy)
+                            lineTo(cx, cy + r * 0.48f)
+                            lineTo(cx - r * 0.40f, cy)
+                            close()
+                        }
+                        drawPath(
+                            path = diamond,
+                            brush = Brush.linearGradient(
+                                listOf(Color(0xFFE0F7FF), HologramPalette.SoulCyan, HologramPalette.SoulViolet)
+                            )
+                        )
+                        drawCircle(Color.White, radius = 1.4.dp.toPx(), center = Offset(cx, cy))
+                    }
+                    Text(
+                        text = "JARVIS",
+                        style = TextStyle(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(HologramPalette.SoulCyan, Color(0xFF5B8CFF), HologramPalette.SoulViolet)
+                            ),
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 21.sp,
+                            letterSpacing = 5.sp
+                        )
                     )
-                )
+                }
 
                 Box(
                     modifier = Modifier
