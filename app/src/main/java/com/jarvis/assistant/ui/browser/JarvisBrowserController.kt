@@ -69,6 +69,11 @@ sealed class BrowserActionEvent {
  */
 class JarvisBrowserController {
 
+    companion object {
+        /** Shared instance so HomeScreen and voice/tool executors can drive the same embedded browser. */
+        val shared: JarvisBrowserController by lazy { JarvisBrowserController() }
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(BrowserUiState())
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()

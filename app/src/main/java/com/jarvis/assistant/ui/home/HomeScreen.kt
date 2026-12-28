@@ -1,6 +1,9 @@
 package com.jarvis.assistant.ui.home
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -123,8 +126,26 @@ fun HomeScreen(
     var firstRender by remember { mutableStateOf(true) }
 
     val jarvisState = remember(orbState, audioLevel) { JarvisState.from(orbState, audioLevel) }
-    val browserController = remember { JarvisBrowserController() }
+    val browserController = remember { JarvisBrowserController.shared }
     val parallax by rememberGyroParallax()
+
+    // Live hardware telemetry for SYSTEM card (battery % + charging state)
+    val batteryTelemetry = remember(context) {
+        runCatching {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            if (level >= 0 && scale > 0) {
+                val pct = (level * 100) / scale
+                if (charging) "BAT $pct% +" else "BAT $pct%"
+            } else {
+                "BASE OK"
+            }
+        }.getOrDefault("BASE OK")
+    }
     val particles = remember { generateHoloParticles(24) }
 
     // Monotonic clock (seconds) driving 60fps+ shader uniforms, packets, sparks & particles
@@ -562,7 +583,7 @@ fun HomeScreen(
                         )
                         ModuleCard(
                             label = "SYSTEM",
-                            telemetry = "BASE OK",
+                            telemetry = batteryTelemetry,
                             accent = HologramPalette.SystemIceWhite,
                             icon = ModuleIcon.SYSTEM,
                             onAnchorPositioned = { updateAnchor(3, it) },
@@ -858,6 +879,8 @@ fun HomeScreen(
                             .background(
                                 when {
                                     !transientError.isNullOrBlank() -> Color(0xFFF87171)
+                                    orbState == OrbState.LISTENING -> HologramPalette.SkillsEmerald
+                                    orbState == OrbState.THINKING -> Color(0xFFF59E0B)
                                     orbState == OrbState.SPEAKING -> HologramPalette.SoulViolet
                                     else -> personaAccent
                                 }

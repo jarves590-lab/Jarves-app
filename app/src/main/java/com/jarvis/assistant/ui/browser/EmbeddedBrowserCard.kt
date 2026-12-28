@@ -31,13 +31,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,10 +52,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -172,8 +180,30 @@ private fun BrowserCardShell(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                if (state.active) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color(0x1FFFFFFF))
+                            .clickable { controller.goBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("‹", color = HologramPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color(0x1FFFFFFF))
+                            .clickable { controller.reload() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("↻", color = HologramPalette.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 // Pause / Take Control pill
                 Box(
                     modifier = Modifier
@@ -212,6 +242,76 @@ private fun BrowserCardShell(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+        }
+
+        // Optional address / search bar when expanded fullscreen
+        if (state.expanded) {
+            var addressDraft by remember(state.currentUrl) { mutableStateOf(state.currentUrl) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xCC070D1B))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BasicTextField(
+                    value = addressDraft,
+                    onValueChange = { addressDraft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = HologramPalette.TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp
+                    ),
+                    cursorBrush = SolidColor(HologramPalette.SoulCyan),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            val q = addressDraft.trim()
+                            if (q.isNotEmpty()) {
+                                val target = if (q.contains(".") && !q.contains(" ")) {
+                                    q
+                                } else {
+                                    "https://www.google.com/search?q=" + Uri.encode(q)
+                                }
+                                controller.navigate(target)
+                            }
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF03060E))
+                        .border(0.75.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    decorationBox = { inner ->
+                        if (addressDraft.isEmpty()) {
+                            Text("Search or enter URL…", color = HologramPalette.TextMuted, fontSize = 11.sp)
+                        }
+                        inner()
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Brush.horizontalGradient(listOf(HologramPalette.MemorySapphire, HologramPalette.SoulViolet)))
+                        .clickable {
+                            val q = addressDraft.trim()
+                            if (q.isNotEmpty()) {
+                                val target = if (q.contains(".") && !q.contains(" ")) {
+                                    q
+                                } else {
+                                    "https://www.google.com/search?q=" + Uri.encode(q)
+                                }
+                                controller.navigate(target)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Go", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
