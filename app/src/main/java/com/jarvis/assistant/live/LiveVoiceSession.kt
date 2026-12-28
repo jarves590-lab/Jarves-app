@@ -361,11 +361,12 @@ class LiveVoiceSession(
                         newClient.sendClientUserText(
                             "The incoming call was just answered. Speak FIRST right now: greet the caller warmly and naturally just like the owner, ask how you can help, and listen carefully. Reply in the same language the caller uses (Bengali, Banglish, or English)."
                         )
-                    } else if (!isBusyCallMode && !isSocialCallAnswerSession && !inSilentUserCallMode && !bufferedHasSpeech && greetedOnStart.compareAndSet(false, true)) {
-                        // Give an instant warm greeting right after tapping the orb ONLY if the user
-                        // is NOT on a phone call and did not already start speaking a command.
+                    } else if (!isBusyCallMode && !isSocialCallAnswerSession && !inSilentUserCallMode && greetedOnStart.compareAndSet(false, true)) {
+                        // Always give an instant warm greeting when the user taps "Start talking"
+                        // or says "Jarvis" (unless on an active phone call), so minor background
+                        // noise during socket connect never leaves Jarvis silent.
                         newClient.sendClientUserText(
-                            "[SYSTEM] Live voice session connected. Say ONLY a tiny 1-second warm greeting right now (like 'হ্যাঁ, বলো!' or 'আমি শুনছি।') and listen immediately. Do NOT call any tools or run any routines for this greeting."
+                            "[SYSTEM] Live voice session connected. Respond RIGHT NOW with a short warm spoken greeting (like 'হ্যাঁ, বলো!' or 'আমি শুনছি!') and keep listening immediately. Do NOT call any tools for this greeting."
                         )
                     }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -801,7 +802,7 @@ class LiveVoiceSession(
         private const val MAX_PENDING_SETUP_CHUNKS = 150 // ~3.0 s of 20 ms chunks
         private const val VAD_END_SILENCE_MS = 900L
         private const val EXTENDED_SILENCE_LOG_MS = Long.MAX_VALUE
-        private const val TURN_RESPONSE_TIMEOUT_MS = Long.MAX_VALUE
+        private const val TURN_RESPONSE_TIMEOUT_MS = 12_000L
         private const val MAX_SEND_FAILURES = 10
     }
 }

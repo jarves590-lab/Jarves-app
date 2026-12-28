@@ -66,7 +66,7 @@ class WakeWordEngine(
                 return false
             }
 
-            val grammar = """["hey jarvis","ok jarvis","jarvis","[unk]"]"""
+            val grammar = """["hey jarvis","ok jarvis","jarvis","jarves","jarvish","hi jarvis","hello jarvis","[unk]"]"""
             val rec = try {
                 Recognizer(model, SAMPLE_RATE.toFloat(), grammar)
             } catch (_: Throwable) {
@@ -162,13 +162,20 @@ class WakeWordEngine(
                         extractPartialText(rec.partialResult)
                     }
                     if (text.isNotEmpty()) {
+                        val cleaned = text.replace("[unk]", " ")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        val hasJarvis = cleaned.contains("jarvis") ||
+                            cleaned.contains("jarves") ||
+                            cleaned.contains("jarvish")
                         val activeCall = isCallCurrentlyActive(activeRecord.audioSessionId)
                         // During an active SIM or WhatsApp/Messenger call, require explicit
                         // "hey jarvis" or "ok jarvis" so normal phone conversation never triggers Jarvis.
                         val phraseMatched = if (activeCall) {
-                            text == "hey jarvis" || text == "ok jarvis"
+                            cleaned.contains("hey jarvis") || cleaned.contains("ok jarvis") ||
+                                cleaned.contains("hey jarves") || cleaned.contains("ok jarves")
                         } else {
-                            text in JarvisConstants.WAKE_PHRASES
+                            hasJarvis || cleaned in JarvisConstants.WAKE_PHRASES
                         }
                         if (phraseMatched) {
                             val ownerPrint = if (prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
