@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
+import com.jarvis.assistant.ui.browser.EmbeddedBrowserCard
+import com.jarvis.assistant.ui.browser.JarvisBrowserController
 import com.jarvis.assistant.ui.orb.OrbState
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -121,6 +123,7 @@ fun HomeScreen(
     var firstRender by remember { mutableStateOf(true) }
 
     val jarvisState = remember(orbState, audioLevel) { JarvisState.from(orbState, audioLevel) }
+    val browserController = remember { JarvisBrowserController() }
     val parallax by rememberGyroParallax()
     val particles = remember { generateHoloParticles(24) }
 
@@ -835,60 +838,8 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Middle Info Card ("Neural memory")
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(HologramPalette.GlassSurface)
-                    .border(0.75.dp, HologramPalette.GlassBorderSubtle, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Neural memory",
-                        color = HologramPalette.TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "See what your assistant remembers, as a 3D brain.",
-                        color = HologramPalette.TextMuted,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(Color(0xFF00C6FF), Color(0xFFB026FF))
-                                )
-                            )
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenMemory()
-                            }
-                            .padding(horizontal = 28.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Open 3D brain",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+            // 4. Embedded Live Internal Browser Card (replaces Neural memory card content; 3D brain stays on MEMORY node)
+            EmbeddedBrowserCard(controller = browserController)
 
             // 5. Primary Bottom Voice Dock CTA Button
             Box(
