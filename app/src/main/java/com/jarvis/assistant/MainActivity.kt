@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
+import com.jarvis.assistant.ui.home.NeuralBrain3DScreen
 import com.jarvis.assistant.ui.browser.BrowserScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
         VOICE_LOCK,
         TRAINING,
         MEMORY_VAULT,
+        NEURAL_BRAIN,
         BROWSER
     }
 
@@ -120,7 +122,8 @@ class MainActivity : ComponentActivity() {
                     Route.VOICE_LOCK,
                     Route.TRAINING -> Route.SETTINGS
                     Route.SETTINGS,
-                    Route.BROWSER -> Route.HOME
+                    Route.BROWSER,
+                    Route.NEURAL_BRAIN -> Route.HOME
                     Route.HOME -> Route.HOME
                 }
             }
@@ -154,7 +157,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenSettings = { route = Route.SETTINGS },
-                                onOpenMemory = { route = Route.MEMORY_VAULT },
+                                onOpenMemory = { route = Route.NEURAL_BRAIN },
                                 onOpenSkills = { route = Route.ACCESSIBILITY_EXPLAINER },
                                 onOpenSoul = { route = Route.VOICE_PICKER }
                             )
@@ -233,6 +236,12 @@ class MainActivity : ComponentActivity() {
                                 incognitoPaused = memoryIncognito,
                                 onToggleIncognito = { paused -> controller.prefs.setMemoryIncognito(paused) },
                                 onBack = { route = Route.TRAINING }
+                            )
+                            Route.NEURAL_BRAIN -> NeuralBrain3DScreen(
+                                prefs = controller.prefs,
+                                trainingNotes = trainingNotes,
+                                onBack = { route = Route.HOME },
+                                onOpenVault = { route = Route.MEMORY_VAULT }
                             )
                             Route.BROWSER -> BrowserScreen(
                                 url = "https://www.google.com",
