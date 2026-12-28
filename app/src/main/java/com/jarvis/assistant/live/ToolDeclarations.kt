@@ -515,17 +515,6 @@ object ToolDeclarations {
             )
             add(
                 decl(
-                    "web_reader",
-                    "Read the main text content of a webpage aloud to the user (fetches page, extracts text, reads it).",
-                    props = mapOf(
-                        "url" to prop("string", "URL of the webpage to read"),
-                        "max_chars" to prop("integer", "Optional max characters to read (default 3000)")
-                    ),
-                    required = listOf("url")
-                )
-            )
-            add(
-                decl(
                     "create_file",
                     "Create a file (PDF, Word docx, Excel xlsx, CSV, TXT, MD, JSON, HTML, or any text file) and save it to the phone's Downloads/Jarvis folder.",
                     props = mapOf(
@@ -928,6 +917,18 @@ object ToolDeclarations {
                     props = emptyMap()
                 )
             )
+        }.let { raw ->
+            // Guarantee unique function names so Gemini Live never rejects setup with INVALID_ARGUMENT.
+            val seen = HashSet<String>()
+            val unique = JsonArray()
+            for (el in raw) {
+                val obj = el.asJsonObject
+                val name = obj.get("name")?.asString.orEmpty()
+                if (name.isNotEmpty() && seen.add(name)) {
+                    unique.add(obj)
+                }
+            }
+            unique
         }
     }
 

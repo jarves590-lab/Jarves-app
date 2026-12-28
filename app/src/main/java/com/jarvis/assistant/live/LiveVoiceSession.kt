@@ -98,6 +98,8 @@ class LiveVoiceSession(
     @Volatile
     private var sessionFeaturesEnabled = true
     @Volatile
+    private var toolsEnabled = true
+    @Volatile
     private var preSetupFailures = 0
     @Volatile
     private var consecutiveSendFailures = 0
@@ -158,6 +160,7 @@ class LiveVoiceSession(
         greetedOnStart.set(false)
         googleSearchEnabled = true
         sessionFeaturesEnabled = true
+        toolsEnabled = true
         preSetupFailures = 0
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
@@ -332,7 +335,7 @@ class LiveVoiceSession(
             apiKey = apiKey,
             voiceName = prefs.getVoice(),
             systemInstruction = prompt,
-            includeTools = true,
+            includeTools = toolsEnabled,
             resumptionHandle = resumptionHandle,
             modelName = prefs.getModel(),
             includeGoogleSearch = googleSearchEnabled,
@@ -619,6 +622,11 @@ class LiveVoiceSession(
             sessionFeaturesEnabled -> {
                 // Next try minimal setup without compression/resumption flags if the model rejects them.
                 sessionFeaturesEnabled = false
+            }
+            toolsEnabled -> {
+                // Final fallback: connect voice-only without tools if the model rejects any tool schema.
+                toolsEnabled = false
+                logEvent("SETUP_FALLBACK: retrying voice-only without tool declarations")
             }
             preSetupFailures >= 10 -> {
                 val note = if (code > 0) "ws $code ${reason.take(28)}".trim() else reason.take(36)
