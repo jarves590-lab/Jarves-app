@@ -34,7 +34,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import com.jarvis.assistant.data.AppUpdater
+import com.jarvis.assistant.data.UpdateUiState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -112,6 +124,12 @@ class MainActivity : ComponentActivity() {
             val transientError by controller.transientError.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
+            val appUpdater = remember { AppUpdater(applicationContext) }
+            val updateState by appUpdater.state.collectAsState()
+            val updateScope = rememberCoroutineScope()
+            LaunchedEffect(Unit) {
+                appUpdater.checkForUpdate()
+            }
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
@@ -250,6 +268,37 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    when (val u = updateState) {
+                        is UpdateUiState.Available -> {
+                            UpdateBanner(
+                                title = "Update available (${u.info.versionName})",
+                                actionLabel = "Update",
+                                onAction = { updateScope.launch { appUpdater.downloadAndInstall(u.info) } },
+                                onDismiss = { appUpdater.dismiss(u.info) },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                        is UpdateUiState.Downloading -> {
+                            UpdateBanner(
+                                title = "Downloading update… ${u.progressPct}%",
+                                actionLabel = null,
+                                onAction = {},
+                                onDismiss = null,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                        is UpdateUiState.Error -> {
+                            UpdateBanner(
+                                title = u.message,
+                                actionLabel = "Retry",
+                                onAction = { updateScope.launch { appUpdater.downloadAndInstall(u.info) } },
+                                onDismiss = { appUpdater.dismiss(u.info) },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                        UpdateUiState.Hidden -> Unit
+                    }
+
                     if (showBatteryPrompt) {
                         BatteryExemptionOverlay(
                             onAllow = {
@@ -379,6 +428,58 @@ private fun BatteryExemptionOverlay(
                         )
                         .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
                 )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun UpdateBanner(
+    title: String,
+    actionLabel: String?,
+    onAction: () -> Unit,
+    onDismiss: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xEB0A0F1D))
+            .border(1.dp, Color(0x6600D2FF), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = Color(0xFFF8FAFC),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        if (onDismiss != null) {
+            Text(
+                text = "Later",
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        if (actionLabel != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF00C6FF), Color(0xFFB026FF))))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(actionLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

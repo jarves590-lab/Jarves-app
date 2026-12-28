@@ -46,19 +46,28 @@ jobs:
           fi
           cat app/build/test-results/testDebugUnitTest/TEST-*.xml || true
 
-      - name: Rename APK and Test Report
+      - name: Rename APK, Test Report, and Generate OTA version.json
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk
           cp app/build/test-results/testDebugUnitTest/TEST-com.jarvis.assistant.JarvisEndToEndVerificationTest.xml Jarvis-test-report.xml
+          cat > version.json <<EOF
+          {
+            "versionCode": ${{ github.run_number }},
+            "versionName": "2.1.${{ github.run_number }}",
+            "commitSha": "${{ github.sha }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/latest/Jarvis-debug.apk",
+            "notes": "New JARVIS update available"
+          }
+          EOF
 
       - name: Publish direct APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Jarvis-debug.apk Jarvis-test-report.xml --clobber
+            gh release upload latest Jarvis-debug.apk Jarvis-test-report.xml version.json --clobber
           else
-            gh release create latest Jarvis-debug.apk Jarvis-test-report.xml \
+            gh release create latest Jarvis-debug.apk Jarvis-test-report.xml version.json \
               --title "Jarvis Latest Debug APK" \
               --notes "Direct APK download (no ZIP needed)."
           fi
