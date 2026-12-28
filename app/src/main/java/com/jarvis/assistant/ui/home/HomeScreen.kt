@@ -651,60 +651,28 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Bottom Quick-Action Pills + 6. Primary CTA Button
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf("Today's tasks", "Notifications", "Shopping").forEach { label ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0xCC0B1020))
-                                .border(1.dp, Purple.copy(alpha = 0.34f), RoundedCornerShape(50))
-                                .clickable(onClick = onOrbTap)
-                                .padding(horizontal = 24.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Normal,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(BlueBright, Violet, Magenta)
-                            )
+            // 5. Primary CTA Button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(BlueBright, Violet, Magenta)
                         )
-                        .border(1.dp, Color(0x47FFFFFF), RoundedCornerShape(50))
-                        .clickable(onClick = onOrbTap),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = ctaLabel,
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.3.sp
                     )
-                }
+                    .border(1.dp, Color(0x47FFFFFF), RoundedCornerShape(50))
+                    .clickable(onClick = onOrbTap),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = ctaLabel,
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.3.sp
+                )
             }
         }
     }
