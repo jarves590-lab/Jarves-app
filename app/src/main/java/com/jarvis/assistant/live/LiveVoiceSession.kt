@@ -454,13 +454,33 @@ class LiveVoiceSession(
                         .replace(Regex("[^a-z0-9\\s]"), " ")
                         .replace(Regex("\\s+"), " ")
                         .trim()
-                    val isWakeOnly = normalized in setOf("hey jarvis", "ok jarvis", "jarvis", "hi jarvis", "hello jarvis")
+                    val isSilencePhrase = normalized.contains("stop talking") ||
+                        normalized.contains("be quiet") ||
+                        normalized.contains("silence") ||
+                        normalized.contains("shut up") ||
+                        normalized.contains("standby") ||
+                        normalized.contains("mute") ||
+                        cleaned.contains("চুপ থাকো") ||
+                        cleaned.contains("চুপ করো") ||
+                        cleaned.contains("চুপ")
+                    val isWakeOnly = normalized in setOf("hey jarvis", "ok jarvis", "jarvis", "hi jarvis", "hello jarvis") ||
+                        cleaned.trim() == "জার্ভিস" ||
+                        cleaned.trim() == "শোনো"
                     val isResumePhrase = isWakeOnly ||
                         normalized.contains("jarvis") ||
+                        normalized.contains("jarves") ||
                         normalized.contains("kotha bolo") ||
                         normalized.contains("abar bolo") ||
                         normalized.contains("resume") ||
-                        normalized.contains("wake up")
+                        normalized.contains("wake up") ||
+                        normalized.contains("talk to me") ||
+                        cleaned.contains("জার্ভিস") ||
+                        cleaned.contains("শোনো")
+                    if (isSilencePhrase && !quietPaused) {
+                        // Enter persistent STANDBY_SILENT_MODE immediately without disconnecting.
+                        setQuietPaused(true)
+                        return
+                    }
                     if (quietPaused) {
                         if (isResumePhrase) {
                             setQuietPaused(false)
