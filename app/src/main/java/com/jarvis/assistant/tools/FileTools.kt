@@ -1053,6 +1053,133 @@ class FileTools(private val context: Context) {
         return resolved
     }
 
+    // -------------------------------------------------------------------------
+    // CONVERT IMAGE (JPG <-> PNG <-> WEBP <-> PDF) -> Downloads/Jarvis
+    // -------------------------------------------------------------------------
+
+    fun convertImage(
+        filenameQuery: String,
+        targetFormat: String,
+        quality: Int = 92
+    ): JsonObject {
+        val ext = targetFormat.trim().lowercase().removePrefix(".")
+        val validExt = when (ext) {
+            "jpg", "jpeg" -> "jpg"
+            "png" -> "png"
+            "webp" -> "webp"
+            "pdf" -> "pdf"
+            else -> return fail(
+                "unsupported_format",
+                "Supported output formats: jpg, jpeg, png, webp, pdf."
+            )
+        }
+        val q = filenameQuery.trim().lowercase()
+        val safeQuality = quality.coerceIn(10, 100)
+
+        val srcInfo = findImageInDownloads(q)
+            ?: return fail("image_not_found", "No matching image found in Downloads for '$filenameQuery'.")
+
+        val bitmap = try {
+            val (name, inputStream) = srcInfo
+            inputStream.use { stream ->
+                android.graphics.BitmapFactory.decodeStream(stream)
+            } ?: return fail("decode_failed", "Could not decode image '$name'.")
+        } catch (t: Throwable) {
+            return fail("decode_failed", t.message ?: "Failed to read image.")
+        }
+
+        val baseName = srcInfo.first.substringBeforeLast('.').ifBlank { "converted_image" }
+        val finalName = "${sanitizeFilename(baseName, validExt)}.$validExt"
+        val outBytes = try {
+            if (validExt == "pdf") {
+                val doc = android.graphics.pdf.PdfDocument()
+                val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(
+                    bitmap.width.coerceAtLeast(1),
+                    bitmap.height.coerceAtLeast(1),
+                    1
+                ).create()
+                val page = doc.startPage(pageInfo)
+                page.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                doc.finishPage(page)
+                val baos = ByteArrayOutputStream()
+                doc.writeTo(baos)
+                doc.close()
+                baos.toByteArray()
+            } else {
+                val compressFormat = when (validExt) {
+                    "png" -> android.graphics.Bitmap.CompressFormat.PNG
+                    "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        android.graphics.Bitmap.CompressFormat.WEBP
+                    }
+                    else -> android.graphics.Bitmap.CompressFormat.JPEG
+                }
+                val baos = ByteArrayOutputStream()
+                bitmap.compress(compressFormat, safeQuality, baos)
+                baos.toByteArray()
+            }
+        } catch (t: Throwable) {
+            bitmap.recycle()
+            return fail("convert_failed", t.message ?: "Image conversion failed.")
+        }
+        bitmap.recycle()
+
+        val mime = when (validExt) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "pdf" -> "application/pdf"
+            else -> "image/jpeg"
+        }
+
+        return try {
+            val saved = saveToDevice(finalName, mime, outBytes)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("filename", saved.displayName)
+                addProperty("format", validExt)
+                addProperty("size_bytes", outBytes.size)
+                addProperty("path", saved.displayPath)
+                addProperty("message", "Converted '${srcInfo.first}' to '${saved.displayName}' (${outBytes.size / 1024} KB) in Downloads/Jarvis.")
+            }
+        } catch (t: Throwable) {
+            fail("save_failed", t.message ?: "Could not save converted file.")
+        }
+    }
+
+    private fun findImageInDownloads(query: String): Pair<String, java.io.InputStream>? {
+        val imgExts = setOf("jpg", "jpeg", "png", "webp", "bmp")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val projection = arrayOf(
+                MediaStore.Downloads._ID,
+                MediaStore.Downloads.DISPLAY_NAME
+            )
+            val sort = "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null, sort)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val name = c.getString(1).orEmpty()
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    if (ext in imgExts && (query.isEmpty() || name.lowercase().contains(query))) {
+                        val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                        val stream = resolver.openInputStream(uri)
+                        if (stream != null) return name to stream
+                    }
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val match = dir.walkTopDown().maxDepth(2)
+                .filter { it.isFile && it.extension.lowercase() in imgExts }
+                .firstOrNull { query.isEmpty() || it.name.lowercase().contains(query) }
+            if (match != null) return match.name to match.inputStream()
+        }
+        return null
+    }
+
     private fun ok(message: String): JsonObject {
         return JsonObject().apply {
             addProperty("ok", true)

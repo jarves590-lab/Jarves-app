@@ -527,6 +527,11 @@ class ToolDispatcher(
                 )
             }
             "list_jarvis_files" -> fileTools.listJarvisFiles()
+            "convert_image" -> fileTools.convertImage(
+                filenameQuery = args.str("filename"),
+                targetFormat = args.str("target_format"),
+                quality = args.int("quality", 92)
+            )
             "read_spreadsheet_file" -> fileTools.readSpreadsheetFile(args.str("filename"))
             "pick_file" -> fileTools.pickFile()
             "start_screen_monitor" -> startScreenMonitor()

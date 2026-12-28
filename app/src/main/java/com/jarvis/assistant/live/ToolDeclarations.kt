@@ -869,6 +869,19 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "convert_image",
+                    "Convert an image file (jpg, jpeg, png, webp, bmp) in Downloads into another format: jpg, png, webp, or pdf. Saves result to Downloads/Jarvis.",
+                    props = mapOf(
+                        "filename" to prop("string", "Image filename or partial name in Downloads (leave blank for latest image)"),
+                        "target_format" to prop("string", "Target format/extension", listOf("jpg", "png", "webp", "pdf")),
+                        "quality" to prop("integer", "Optional compression quality 10-100 (default 92)")
+                    ),
+                    required = listOf("target_format")
+                )
+            )
+
+            add(
+                decl(
                     "read_spreadsheet_file",
                     "Read and show the content of a saved spreadsheet file (CSV/XLSX) from Downloads/Jarvis so the user can verify their input data.",
                     props = mapOf(
