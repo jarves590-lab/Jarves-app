@@ -1208,6 +1208,15 @@ class ToolDispatcher(
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun handleAnswerCall(): JsonObject {
+        // 1) Fast-path: answer WhatsApp / Business / Messenger / Instagram / Cellular via cached Notification.Action (works even on locked screen).
+        val notifResult = com.jarvis.assistant.service.JarvisNotificationService.answerIncomingCall()
+        if (notifResult.isSuccess) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("message", notifResult.getOrDefault("Answered incoming call."))
+            }
+        }
+        // 2) Fallback: Accessibility full-screen call UI button click.
         val svc = JarvisAccessibilityService.instance
         val voipAnswered = svc?.answerActiveIncomingCall() == true
         if (voipAnswered) {
@@ -1216,7 +1225,7 @@ class ToolDispatcher(
                 addProperty("message", "Answered the incoming call.")
             }
         }
-        // Fallback: try answering a ringing SIM call directly via TelecomManager.
+        // 3) Fallback: answer ringing cellular SIM call via TelecomManager.
         val simAnswered = runCatching {
             val tm = appContext.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
             @Suppress("DEPRECATION")

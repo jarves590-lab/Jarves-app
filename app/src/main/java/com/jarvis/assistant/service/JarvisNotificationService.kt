@@ -70,6 +70,36 @@ class JarvisNotificationService : NotificationListenerService() {
             remoteInput = foundInput
         )
 
+        // Cache active incoming call notification actions (Phone, WhatsApp, WhatsApp Business, Messenger, Instagram)
+        val isCallNotif = sbn.notification?.category == Notification.CATEGORY_CALL ||
+            pkg in CALL_PACKAGES && (
+                title.lowercase().contains("call") ||
+                    body.lowercase().contains("calling") ||
+                    body.lowercase().contains("incoming") ||
+                    body.contains("কল")
+                )
+        if (isCallNotif && sbn.notification?.actions != null) {
+            val answerAction = sbn.notification.actions.firstOrNull { act ->
+                val label = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                ANSWER_ACTION_TOKENS.any { label.contains(it) }
+            }
+            val declineAction = sbn.notification.actions.firstOrNull { act ->
+                val label = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                DECLINE_ACTION_TOKENS.any { label.contains(it) }
+            }
+            if (answerAction?.actionIntent != null || declineAction?.actionIntent != null) {
+                synchronized(callLock) {
+                    latestCall = CachedCall(
+                        packageName = pkg,
+                        callerName = title.ifBlank { pkg.substringAfterLast('.') },
+                        postedAtMs = System.currentTimeMillis(),
+                        answerAction = answerAction,
+                        declineAction = declineAction
+                    )
+                }
+            }
+        }
+
         synchronized(recentNotifications) {
             if (recentNotifications.size >= MAX_ENTRIES) {
                 recentNotifications.removeFirst()
@@ -82,11 +112,78 @@ class JarvisNotificationService : NotificationListenerService() {
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val pkg = sbn?.packageName ?: return
+        synchronized(callLock) {
+            if (latestCall?.packageName == pkg) {
+                latestCall = null
+            }
+        }
+    }
+
     companion object {
         private const val MAX_ENTRIES = 25
+        private const val CALL_STALE_MS = 45_000L
+        private val CALL_PACKAGES = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.facebook.orca",
+            "com.instagram.android",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.incallui"
+        )
+        private val ANSWER_ACTION_TOKENS = listOf(
+            "answer", "accept", "pick up", "receive", "video", "join", "উত্তর", "গ্রহণ", "রিসিভ"
+        )
+        private val DECLINE_ACTION_TOKENS = listOf(
+            "decline", "reject", "hang up", "end", "dismiss", "কাটো", "প্রত্যাখ্যান"
+        )
+
+        data class CachedCall(
+            val packageName: String,
+            val callerName: String,
+            val postedAtMs: Long,
+            val answerAction: Notification.Action?,
+            val declineAction: Notification.Action?
+        )
+
+        private val callLock = Any()
+        @Volatile
+        private var latestCall: CachedCall? = null
+
         private val recentNotifications = ArrayDeque<NotifEntry>(MAX_ENTRIES)
         @Volatile
         var onIncomingMessage: ((NotifEntry) -> Unit)? = null
+
+        /** Fast-path answer for WhatsApp, WhatsApp Business, Messenger, Instagram & Cellular calls (works even when locked). */
+        fun answerIncomingCall(): Result<String> {
+            val call = synchronized(callLock) { latestCall }
+                ?: return Result.failure(IllegalStateException("No active incoming call notification."))
+            if (System.currentTimeMillis() - call.postedAtMs > CALL_STALE_MS) {
+                synchronized(callLock) { latestCall = null }
+                return Result.failure(IllegalStateException("Incoming call notification expired."))
+            }
+            val action = call.answerAction
+                ?: return Result.failure(IllegalStateException("No answer button in call notification."))
+            return runCatching {
+                action.actionIntent.send()
+                synchronized(callLock) { latestCall = null }
+                "Answered ${call.packageName.substringAfterLast('.')} call from ${call.callerName}."
+            }
+        }
+
+        fun declineIncomingCall(): Result<String> {
+            val call = synchronized(callLock) { latestCall }
+                ?: return Result.failure(IllegalStateException("No active incoming call notification."))
+            val action = call.declineAction
+                ?: return Result.failure(IllegalStateException("No decline button in call notification."))
+            return runCatching {
+                action.actionIntent.send()
+                synchronized(callLock) { latestCall = null }
+                "Declined ${call.packageName.substringAfterLast('.')} call from ${call.callerName}."
+            }
+        }
 
         fun getLatest(limit: Int = 10, packageFilter: String? = null): List<NotifEntry> {
             val filter = packageFilter?.trim()?.lowercase().orEmpty()
