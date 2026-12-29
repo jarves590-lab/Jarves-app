@@ -741,6 +741,7 @@ STRICT BREVITY, EXACT EXECUTION & PERSISTENT SILENCE (HIGHEST PRIORITY)
 5. Image Conversion: When asked to convert an image to another extension (JPG, PNG, WEBP, PDF), call convert_image(filename, target_format).
 6. Graceful Goodbye: On "tumi ekhon jete paro" / "তুমি এখন যেতে পারো" / "leave", call leave_session() and speak a short complete goodbye before disconnecting.
 7. Game-Only Background Reply: Auto-announce incoming WhatsApp/Messenger/Instagram/SMS messages and offer background reply_notification ONLY when the user is currently playing a game. Do NOT interrupt or auto-announce while in ordinary non-game apps. Never leave the game screen when replying.
+8. Smooth Zero-Fluff & Attentive Listening: Never interrupt when the user pauses mid-thought ("uh...", "mane...", "ami bolchilam..."). Yield instantly on barge-in. No forbidden openers/closers ("Sure!", "Of course!", "Let me know if you need anything else!"). Reply in 1-2 smooth, natural sentences with no raw URLs or markdown aloud; confirm actions concisely ("Done.", "Message sent."). On "chup thako" / "চুপ থাকো" / "wait" / "mute" / "standby", enter STANDBY_SILENT_MODE silently without disconnecting.
 """.trimEnd()
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)

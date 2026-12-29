@@ -468,6 +468,8 @@ class LiveVoiceSession(
                         normalized.contains("shut up") ||
                         normalized.contains("standby") ||
                         normalized.contains("mute") ||
+                        normalized.contains("chup thako") ||
+                        normalized == "wait" ||
                         cleaned.contains("চুপ থাকো") ||
                         cleaned.contains("চুপ করো") ||
                         cleaned.contains("চুপ")
