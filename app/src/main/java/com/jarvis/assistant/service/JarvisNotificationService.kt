@@ -40,42 +40,53 @@ class JarvisNotificationService : NotificationListenerService() {
 
         if (title.isEmpty() && body.isEmpty()) return
 
-        // Capture RemoteInput reply action (WhatsApp, Messenger, Telegram, SMS, etc.) if available.
+        // Capture RemoteInput reply action (WhatsApp, Messenger, Instagram, Telegram, SMS, etc.)
+        // checking both standard actions and WearableExtender actions.
         var foundAction: Notification.Action? = null
         var foundInput: RemoteInput? = null
-        val actions = sbn.notification?.actions
-        if (actions != null) {
-            for (action in actions) {
-                val inputs = action.remoteInputs ?: continue
-                val ri = inputs.firstOrNull { it.allowFreeFormInput }
-                if (ri != null && action.actionIntent != null) {
-                    foundAction = action
-                    foundInput = ri
-                    break
-                }
+        val candidateActions = ArrayList<Notification.Action>()
+        sbn.notification?.actions?.let { candidateActions.addAll(it) }
+        sbn.notification?.let { notif ->
+            runCatching {
+                Notification.WearableExtender(notif).actions?.let { candidateActions.addAll(it) }
             }
         }
+        for (action in candidateActions) {
+            val inputs = action.remoteInputs ?: continue
+            val ri = inputs.firstOrNull { it.allowFreeFormInput }
+            if (ri != null && action.actionIntent != null) {
+                foundAction = action
+                foundInput = ri
+                break
+            }
+        }
+
+        val entry = NotifEntry(
+            packageName = pkg,
+            title = title.take(80),
+            text = body.take(240),
+            timestampMs = sbn.postTime,
+            replyAction = foundAction,
+            remoteInput = foundInput
+        )
 
         synchronized(recentNotifications) {
             if (recentNotifications.size >= MAX_ENTRIES) {
                 recentNotifications.removeFirst()
             }
-            recentNotifications.addLast(
-                NotifEntry(
-                    packageName = pkg,
-                    title = title.take(80),
-                    text = body.take(240),
-                    timestampMs = sbn.postTime,
-                    replyAction = foundAction,
-                    remoteInput = foundInput
-                )
-            )
+            recentNotifications.addLast(entry)
+        }
+
+        if (foundAction != null && foundInput != null && body.isNotBlank()) {
+            runCatching { onIncomingMessage?.invoke(entry) }
         }
     }
 
     companion object {
         private const val MAX_ENTRIES = 25
         private val recentNotifications = ArrayDeque<NotifEntry>(MAX_ENTRIES)
+        @Volatile
+        var onIncomingMessage: ((NotifEntry) -> Unit)? = null
 
         fun getLatest(limit: Int = 10, packageFilter: String? = null): List<NotifEntry> {
             val filter = packageFilter?.trim()?.lowercase().orEmpty()
@@ -95,10 +106,17 @@ class JarvisNotificationService : NotificationListenerService() {
 
         fun replyToMatching(context: Context, query: String, replyText: String): Result<String> {
             val q = query.trim().lowercase()
+            val useLatest = q.isEmpty() || q in setOf("latest", "last", "recent", "take", "oke", "oita", "tar", "him", "her", "them")
             val entry = synchronized(recentNotifications) {
-                recentNotifications.toList().asReversed().firstOrNull { n ->
-                    n.replyAction != null && n.remoteInput != null &&
-                        (q.isEmpty() || n.title.lowercase().contains(q) || n.packageName.lowercase().contains(q))
+                val all = recentNotifications.toList().asReversed().filter {
+                    it.replyAction != null && it.remoteInput != null
+                }
+                if (useLatest) {
+                    all.firstOrNull()
+                } else {
+                    all.firstOrNull { n ->
+                        n.title.lowercase().contains(q) || n.packageName.lowercase().contains(q)
+                    } ?: all.firstOrNull()
                 }
             } ?: return Result.failure(IllegalStateException("No replyable notification matching '$query' found."))
 

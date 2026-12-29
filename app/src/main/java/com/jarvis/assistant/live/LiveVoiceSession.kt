@@ -197,6 +197,20 @@ class LiveVoiceSession(
         connectSocket(apiKey)
         startHealthWatchdog()
 
+        // Hook live incoming notification listener so user can reply to messages in background while gaming.
+        com.jarvis.assistant.service.JarvisNotificationService.onIncomingMessage = { entry ->
+            if (active.get() && setupCompleted && !quietPaused && !inSilentUserCallMode && !isBusyCallMode) {
+                val app = entry.packageName.substringAfterLast('.')
+                val sender = entry.title.ifBlank { app }
+                val preview = entry.text.take(120)
+                runCatching {
+                    client?.sendClientUserText(
+                        "[SYSTEM] Incoming $app message from $sender: \"$preview\". Tell the user in max 8 words who messaged and wait — if they dictate a reply, send it immediately in the background with reply_notification without leaving their game or app."
+                    )
+                }
+            }
+        }
+
         val micStarted = micRecorder.start(
             preferPlainMic = isBusyCallMode || audioRouter.isPreservingExternalCall(),
             onChunk = { pcm ->
@@ -643,9 +657,14 @@ class LiveVoiceSession(
                 logEvent("SETUP_FALLBACK: retrying voice-only without tool declarations")
             }
             preSetupFailures >= 10 -> {
-                val note = if (code > 0) "ws $code ${reason.take(28)}".trim() else reason.take(36)
-                onError(note.ifBlank { "connection rejected" }.lowercase())
-                stopInternal(notify = true)
+                // Keep retrying quietly instead of kicking the user out of their live session.
+                preSetupFailures = 6
+                val note = if (code > 0) "reconnecting ($code)" else "reconnecting…"
+                onError(note)
+                scope.launch {
+                    delay(3_500L)
+                    if (active.get() && !userStopped.get()) reconnectQuietly()
+                }
                 return
             }
         }
@@ -717,6 +736,7 @@ class LiveVoiceSession(
 
     private fun stopInternal(notify: Boolean) {
         if (!active.getAndSet(false)) return
+        com.jarvis.assistant.service.JarvisNotificationService.onIncomingMessage = null
         silenceWatchJob?.cancel()
         silenceWatchJob = null
         healthWatchJob?.cancel()
