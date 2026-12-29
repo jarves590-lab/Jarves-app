@@ -160,21 +160,11 @@ class ToolDispatcher(
         }
         lastActionAtMs = nowMs
 
-        // SAFETY GUARD: if previous mutating/action tool failed, block subsequent action tools
-        // until the user gives a clear response / new command.
-        val mutatingTools = setOf(
-            "tap", "type_text", "scroll", "press_key", "open_app", "open_url", "navigate_to",
-            "call_contact", "device_setting", "send_email", "open_gmail", "append_row_to_spreadsheet",
-            "pick_file", "start_screen_monitor", "stop_screen_monitor", "capture_screen_frame",
-            "create_file", "share_file", "transfer_file", "set_alarm", "set_timer", "set_volume",
-            "set_flashlight", "media_control", "focus_mode", "answer_call", "end_call"
-        )
-        if (!lastToolResultOk && name in mutatingTools && name != "task_done") {
-            qaLog("GUARD_BLOCKED: tool=$name reason=previous_action_failed")
-            return recordAndReturn(
-                name,
-                fail("previous_action_failed", "Previous action failed. Please respond clearly before Jarvis takes the next step.")
-            )
+        // Clear any stale failure state on each new tool invocation so one failed step
+        // never permanently deadlocks future commands with "previous_action_failed".
+        if (!lastToolResultOk) {
+            qaLog("GUARD_CLEARED: previous step failed, proceeding with new tool=$name")
+            lastToolResultOk = true
         }
 
         if (name != "task_done") {
