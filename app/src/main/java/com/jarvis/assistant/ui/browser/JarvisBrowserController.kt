@@ -311,6 +311,20 @@ class JarvisBrowserController {
         }
     }
 
+    /**
+     * Streams live JARVIS tool activity into the middle Home card status pill & ticker
+     * so the user can always see exactly what JARVIS is doing in real time.
+     */
+    fun reportLiveAction(status: BrowserHudStatus, message: String) {
+        _state.update {
+            it.copy(
+                status = status,
+                tickerText = message.take(80)
+            )
+        }
+        _events.tryEmit(BrowserActionEvent.ActionStatusUpdated(status, message))
+    }
+
     private fun evalJs(script: String) {
         mainHandler.post {
             attachedWebView?.evaluateJavascript(script, null)

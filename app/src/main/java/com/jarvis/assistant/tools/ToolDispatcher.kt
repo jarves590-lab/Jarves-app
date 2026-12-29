@@ -309,6 +309,7 @@ class ToolDispatcher(
             "undo_last_action" -> "undoing last step"
             "export_diagnostics" -> "exporting diagnostics"
             "generate_video" -> "generating Nano Banana Pro video"
+            "convert_image" -> "converting image to ${args.str("target_format").uppercase()}"
             "task_done" -> "done"
             "send_email" -> "sending email"
             "open_gmail" -> "opening gmail"
@@ -328,6 +329,17 @@ class ToolDispatcher(
 
     private fun showActionPill(caption: String, color: Int) {
         JarvisAccessibilityService.instance?.actionOverlay?.showAction(caption, color)
+        val status = when {
+            caption.startsWith("opening") || caption.startsWith("google") || caption.startsWith("youtube") ->
+                com.jarvis.assistant.ui.browser.BrowserHudStatus.NAVIGATING
+            caption.startsWith("paused") ->
+                com.jarvis.assistant.ui.browser.BrowserHudStatus.PAUSED
+            caption == "done" ->
+                com.jarvis.assistant.ui.browser.BrowserHudStatus.DONE
+            else ->
+                com.jarvis.assistant.ui.browser.BrowserHudStatus.CLICKING
+        }
+        com.jarvis.assistant.ui.browser.JarvisBrowserController.shared.reportLiveAction(status, caption)
     }
 
     fun getAuditSnapshot(): List<AuditEntry> = synchronized(auditLog) { auditLog.toList() }
