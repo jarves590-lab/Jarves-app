@@ -300,6 +300,30 @@ class JarvisController private constructor(context: Context) {
                 // Immediately mute and move Jarvis into silent standby whenever the user is on a phone call.
                 pauseForConversation()
             }
+        } else if (!inCall && !busyCallSessionActive) {
+            // SIM call ended: wait briefly for OEM telecom audio HAL to release MODE_IN_CALL,
+            // then restore live session playback OR force-restart WakeWordEngine so "Hey Jarvis"
+            // works immediately after every call.
+            scope.launch {
+                delay(850L)
+                if (userSimCallActive) return@launch
+                micExecutor.execute {
+                    wakeRequiredAfterPause = false
+                    val running = activeSession
+                    if (running != null) {
+                        if (running.isQuietPaused()) {
+                            running.setQuietPaused(false)
+                        }
+                    } else if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+                        wakeWordEngine.stopSync()
+                        wakeWordEngine.start(
+                            onWakeDetected = { onWakePhraseDetected() },
+                            onError = { err -> showTransientError(err) },
+                            onWakeWithAudio = { tail -> onWakePhraseDetected(tail) }
+                        )
+                    }
+                }
+            }
         }
     }
 
