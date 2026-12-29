@@ -24,17 +24,18 @@ import com.jarvis.assistant.ui.orb.OrbState
  * Cinema-grade JARVIS holographic color tokens.
  */
 object HologramPalette {
-    val VoidObsidian = Color(0xFF03060E)
-    val DeepCore = Color(0xFF070D1B)
-    val GlassSurface = Color(0x210B1224)      // ~13% frosted translucent
-    val GlassBorderSubtle = Color(0x2EFFFFFF) // ~18% specular hairline
+    val VoidObsidian = Color(0xFF050814)      // Deep Midnight Obsidian
+    val DeepCore = Color(0xFF0A1128)          // Subtle radial nebula core
+    val GlassSurface = Color(0x8C0F172A)      // rgba(15,23,42,0.55) frosted glass
+    val GlassBorderSubtle = Color(0x2494A3B8) // rgba(148,163,184,0.14) hairline
 
     // Anatomical neural engine accents
     val MemorySapphire = Color(0xFF0EA5E9)    // Chest / Core
     val SkillsEmerald = Color(0xFF10B981)     // Arms / Reach
     val SoulViolet = Color(0xFF8B5CF6)        // Crown / Head (start)
-    val SoulCyan = Color(0xFF06B6D4)          // Crown / Head (end)
+    val SoulCyan = Color(0xFF00F0FF)          // Electric Cyan (AI Active / Logic)
     val SystemIceWhite = Color(0xFFE2E8F0)    // Spine / Base
+    val ExecutingAmber = Color(0xFFF59E0B)    // Amber-Gold action flash
 
     // CTA & Persona accents
     val CtaCyan = Color(0xFF00B4FF)
@@ -45,6 +46,36 @@ object HologramPalette {
 
     val TextPrimary = Color(0xFFF8FAFC)
     val TextMuted = Color(0xFF94A3B8)
+}
+
+/**
+ * Centralized motion & timing tokens for consistent 60fps spatial choreography.
+ */
+object JarvisMotionTokens {
+    const val MICRO_MS = 180
+    const val PANEL_MS = 380
+    const val DISSOLVE_IN_MS = 680
+    const val DISSOLVE_OUT_MS = 560
+    const val STAGGER_STEP_MS = 48
+    const val AMBIENT_RING_MS = 22_000
+    const val DOT_PULSE_MS = 1_200
+}
+
+/**
+ * Respects OS accessibility reduced-motion settings (ANIMATOR_DURATION_SCALE == 0).
+ */
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        }.getOrDefault(false)
+    }
 }
 
 /**

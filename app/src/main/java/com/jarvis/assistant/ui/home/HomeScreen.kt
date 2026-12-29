@@ -13,6 +13,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -128,6 +129,18 @@ fun HomeScreen(
     val jarvisState = remember(orbState, audioLevel) { JarvisState.from(orbState, audioLevel) }
     val browserController = remember { JarvisBrowserController.shared }
     val parallax by rememberGyroParallax()
+    val reducedMotion = rememberReducedMotion()
+
+    // Staggered entrance choreography on initial mount (header -> core -> nodes -> dock)
+    var entered by remember { mutableStateOf(false) }
+    val entranceAlpha by animateFloatAsState(
+        targetValue = if (entered || reducedMotion) 1f else 0f,
+        animationSpec = tween(durationMillis = JarvisMotionTokens.PANEL_MS, easing = FastOutSlowInEasing),
+        label = "home_entrance_alpha"
+    )
+    LaunchedEffect(Unit) {
+        entered = true
+    }
 
     // Live hardware telemetry for SYSTEM card (battery % + charging state)
     val batteryTelemetry = remember(context) {
@@ -150,7 +163,8 @@ fun HomeScreen(
 
     // Monotonic clock (seconds) driving 60fps+ shader uniforms, packets, sparks & particles
     var animTimeSec by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
         var startNanos = 0L
         while (true) {
             withFrameNanos { now ->
@@ -309,6 +323,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
+                .graphicsLayer { alpha = entranceAlpha }
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
