@@ -76,6 +76,11 @@ class LiveVoiceSession(
     private val pendingSetupLock = Any()
 
     private val speakerVerifier = SpeakerVerifier()
+    private val liveVoiceRing = SpeakerVerifier.PcmRingBuffer(16_000 * 2) // 1.0s rolling 16kHz PCM for owner gate
+    @Volatile
+    private var lastVoiceCheckMs = 0L
+    @Volatile
+    private var lastVoiceAllowed = true
     private val preRollChunks = ArrayList<ByteArray>(8)
     private var preRollBytes = 0
     @Volatile
@@ -760,10 +765,34 @@ class LiveVoiceSession(
     }
 
     private fun forwardChunkIfOwner(pcm: ByteArray) {
-        // Owner voiceprint lock is enforced strictly at wake-up (WakeWordEngine) and on
-        // manual unlocked taps. While Jarvis is speaking on the built-in loudspeaker,
-        // gate speaker echo with silent comfort frames unless the user clearly barges in,
-        // preventing self-interruption (choppy voice) and self-echo fake commands.
+        // Hard audio-layer Owner-Only Voice Lock gate (fail-closed when Voice Lock is enrolled).
+        val ownerPrint = if (!bypassVoiceLock && prefs.isVoiceLockEnabled()) prefs.getVoiceprint() else null
+        if (ownerPrint != null) {
+            liveVoiceRing.append(pcm, pcm.size)
+            val now = SystemClock.elapsedRealtime()
+            val voiced = hasSpeechEnergy(pcm)
+            if (voiced && now >= ownerVerifiedUntilMs && now - lastVoiceCheckMs >= 450L) {
+                lastVoiceCheckMs = now
+                val allowed = runCatching {
+                    speakerVerifier.isOwner(liveVoiceRing.snapshot(), ownerPrint)
+                }.getOrDefault(false) // Fail-closed on error/ambiguity
+                lastVoiceAllowed = allowed
+                if (allowed) {
+                    ownerVerifiedUntilMs = now + OWNER_GRACE_WINDOW_MS
+                } else {
+                    logEvent("SILENT_IGNORE: non-owner voice dropped at audio gate")
+                }
+            }
+            if (voiced && !lastVoiceAllowed && now >= ownerVerifiedUntilMs) {
+                // Drop non-owner audio silently before it reaches Gemini Live (zero reply, zero tool call).
+                val silent = if (pcm.size == SILENT_PCM_CHUNK.size) SILENT_PCM_CHUNK else ByteArray(pcm.size)
+                client?.sendAudioChunk(silent)
+                return
+            }
+        }
+
+        // While Jarvis is speaking on the built-in loudspeaker, gate speaker echo with silent
+        // comfort frames unless the user clearly barges in.
         val outgoing: ByteArray = if (isLoudspeakerEchoWindow()) {
             if (lastMicLevel >= BARGE_IN_LEVEL_THRESHOLD) {
                 bargeInFrames++
