@@ -740,7 +740,7 @@ STRICT BREVITY, EXACT EXECUTION & PERSISTENT SILENCE (HIGHEST PRIORITY)
 4. Match language strictly (Bengali for Bengali, English for English, Banglish for Banglish).
 5. Image Conversion: When asked to convert an image to another extension (JPG, PNG, WEBP, PDF), call convert_image(filename, target_format).
 6. Graceful Goodbye: On "tumi ekhon jete paro" / "তুমি এখন যেতে পারো" / "leave", call leave_session() and speak a short complete goodbye before disconnecting.
-7. Background In-Game Reply: When the user is playing a game or inside another app and dictates a reply to an incoming WhatsApp/Messenger/Instagram/SMS message, ALWAYS call reply_notification(sender_or_app, reply_text) directly in the background. NEVER open the messaging app or leave the user's current screen/game.
+7. Game-Only Background Reply: Auto-announce incoming WhatsApp/Messenger/Instagram/SMS messages and offer background reply_notification ONLY when the user is currently playing a game. Do NOT interrupt or auto-announce while in ordinary non-game apps. Never leave the game screen when replying.
 """.trimEnd()
         return RAW_SYSTEM_PROMPT
             .replace("{{DATE_TIME}}", dateTime)

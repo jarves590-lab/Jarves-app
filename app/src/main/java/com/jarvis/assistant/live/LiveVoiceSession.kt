@@ -197,15 +197,15 @@ class LiveVoiceSession(
         connectSocket(apiKey)
         startHealthWatchdog()
 
-        // Hook live incoming notification listener so user can reply to messages in background while gaming.
+        // Hook live incoming notification listener so user can reply to messages in background ONLY while playing a game.
         com.jarvis.assistant.service.JarvisNotificationService.onIncomingMessage = { entry ->
-            if (active.get() && setupCompleted && !quietPaused && !inSilentUserCallMode && !isBusyCallMode) {
+            if (active.get() && setupCompleted && !quietPaused && !inSilentUserCallMode && !isBusyCallMode && isForegroundAppAGame()) {
                 val app = entry.packageName.substringAfterLast('.')
                 val sender = entry.title.ifBlank { app }
                 val preview = entry.text.take(120)
                 runCatching {
                     client?.sendClientUserText(
-                        "[SYSTEM] Incoming $app message from $sender: \"$preview\". Tell the user in max 8 words who messaged and wait — if they dictate a reply, send it immediately in the background with reply_notification without leaving their game or app."
+                        "[SYSTEM] User is currently in a GAME. Incoming $app message from $sender: \"$preview\". Tell the user in max 8 words who messaged and wait — if they dictate a reply, send it immediately in the background with reply_notification without leaving the game."
                     )
                 }
             }
@@ -788,6 +788,33 @@ class LiveVoiceSession(
                 reconnectQuietly()
             }
         }
+    }
+
+    private fun isForegroundAppAGame(): Boolean {
+        val pkg = runCatching {
+            com.jarvis.assistant.service.JarvisAccessibilityService.instance
+                ?.rootInActiveWindow
+                ?.packageName
+                ?.toString()
+        }.getOrNull().orEmpty()
+        if (pkg.isBlank() || pkg == context.packageName) return false
+
+        val appInfo = runCatching {
+            context.packageManager.getApplicationInfo(pkg, 0)
+        }.getOrNull()
+        if (appInfo != null) {
+            if (appInfo.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) return true
+            @Suppress("DEPRECATION")
+            if ((appInfo.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0) return true
+        }
+        val lower = pkg.lowercase()
+        val gameHints = listOf(
+            "pubg", "freefire", "garena", "tencent.ig", "bgmi", "codm", "activision.callofduty",
+            "mobilelegends", "roblox", "minecraft", "supercell", "clash", "brawl",
+            "efootball", "fifa", "pes", "genshin", "mihoyo", "hoyoverse", "ludo", "subway",
+            "gameloft", "asphalt", "ea.game", "konami", "epicgames", "unity3d"
+        )
+        return gameHints.any { lower.contains(it) }
     }
 
     private fun isLoudspeakerEchoWindow(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
