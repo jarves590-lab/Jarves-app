@@ -23,10 +23,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +108,7 @@ private enum class ModuleIcon { MEMORY, SKILLS, SOUL, SYSTEM }
  * - Clean Neural Memory card -> interactive 3D Neural Brain
  * - Floating cyan-to-magenta "Start talking" primary CTA button
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     orbState: OrbState,
@@ -123,10 +126,14 @@ fun HomeScreen(
     val uiPrefs = remember { context.getSharedPreferences("jarvis_ui", Context.MODE_PRIVATE) }
     var isMaleAvatar by remember { mutableStateOf(uiPrefs.getBoolean("avatar_is_male", false)) }
     var showPersonaChip by remember { mutableStateOf(false) }
+    var showTuner by remember { mutableStateOf(false) }
+    var previewStateOverride by remember { mutableStateOf<OrbState?>(null) }
+    var measuredFps by remember { mutableFloatStateOf(60f) }
     val rippleProgress = remember { Animatable(1f) }
     var firstRender by remember { mutableStateOf(true) }
 
-    val jarvisState = remember(orbState, audioLevel) { JarvisState.from(orbState, audioLevel) }
+    val effectiveOrbState = previewStateOverride ?: orbState
+    val jarvisState = remember(effectiveOrbState, audioLevel) { JarvisState.from(effectiveOrbState, audioLevel) }
     val browserController = remember { JarvisBrowserController.shared }
     val parallax by rememberGyroParallax()
     val reducedMotion = rememberReducedMotion()
@@ -180,9 +187,17 @@ fun HomeScreen(
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) return@LaunchedEffect
         var startNanos = 0L
+        var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
                 if (startNanos == 0L) startNanos = now
+                if (lastNanos != 0L) {
+                    val dtSec = (now - lastNanos) / 1_000_000_000f
+                    if (dtSec > 0.001f) {
+                        measuredFps += ((1f / dtSec).coerceIn(1f, 120f) - measuredFps) * 0.08f
+                    }
+                }
+                lastNanos = now
                 animTimeSec = ((now - startNanos) / 1_000_000_000.0).toFloat()
             }
         }
@@ -351,7 +366,16 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showTuner = !showTuner
+                        }
+                    )
                 ) {
                     Canvas(modifier = Modifier.size(26.dp)) {
                         val cx = size.width / 2f
@@ -969,6 +993,43 @@ fun HomeScreen(
 
             // 4. Embedded Live Internal Browser Card (replaces Neural memory card content; 3D brain stays on MEMORY node)
             EmbeddedBrowserCard(controller = browserController)
+
+            // Optional discreet Live UI Tuner & FPS badge (long-press top-left JARVIS logo)
+            AnimatedVisibility(visible = showTuner, enter = fadeIn(), exit = fadeOut()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xD90A0F1D))
+                        .border(0.75.dp, HologramPalette.SoulCyan.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${measuredFps.roundToInt()} FPS",
+                        color = HologramPalette.SkillsEmerald,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(null to "LIVE", OrbState.STANDBY to "IDLE", OrbState.LISTENING to "LSTN", OrbState.THINKING to "THNK", OrbState.SPEAKING to "SPK").forEach { (st, lbl) ->
+                            val sel = previewStateOverride == st
+                            Text(
+                                text = lbl,
+                                color = if (sel) HologramPalette.SoulCyan else HologramPalette.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .clickable { previewStateOverride = st }
+                                    .padding(horizontal = 3.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             // 5. Primary Bottom Voice Dock CTA Button
             Box(

@@ -208,9 +208,15 @@ fun NeuralBrain3DScreen(
     var newMemoryText by remember { mutableStateOf("") }
     var newMemoryLayer by remember { mutableStateOf(MemoryLayer.SEMANTIC) }
     var saveFeedback by remember { mutableStateOf<String?>(null) }
+    var activeFilter by remember { mutableStateOf<MemoryLayer?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val activeRecords = remember(refreshTick) {
-        vault.listActiveRecords(null)
+    val activeRecords = remember(refreshTick, activeFilter, searchQuery) {
+        val base = vault.listActiveRecords(activeFilter)
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) base else base.filter {
+            it.content.lowercase().contains(q) || it.category.lowercase().contains(q)
+        }
     }
 
     val shellPoints = remember { generateBrainShellPoints() }
@@ -417,19 +423,42 @@ fun NeuralBrain3DScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Stats / legend strip
+            // Live search input for 3D memory nodes
+            BasicTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                textStyle = TextStyle(color = BrainText, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                cursorBrush = SolidColor(BrainCyan),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x990A0F1D))
+                    .border(0.75.dp, Color(0x2EFFFFFF), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                decorationBox = { inner ->
+                    if (searchQuery.isEmpty()) {
+                        Text("Search memories…", color = BrainMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                    inner()
+                }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Interactive layer filter pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BrainStatPill("${memoryNodes.size} saved", BrainCyan)
-                BrainStatPill("Semantic", BrainCyan)
-                BrainStatPill("Episodic", BrainPurple)
-                BrainStatPill("Procedural", BrainAmber)
-                BrainStatPill("Training", BrainPink)
+                FilterChipPill("All (${memoryNodes.size})", BrainCyan, activeFilter == null) { activeFilter = null }
+                FilterChipPill("Semantic", BrainCyan, activeFilter == MemoryLayer.SEMANTIC) { activeFilter = MemoryLayer.SEMANTIC }
+                FilterChipPill("Episodic", BrainPurple, activeFilter == MemoryLayer.EPISODIC) { activeFilter = MemoryLayer.EPISODIC }
+                FilterChipPill("Procedural", BrainAmber, activeFilter == MemoryLayer.PROCEDURAL) { activeFilter = MemoryLayer.PROCEDURAL }
+                FilterChipPill("Working", BrainGold, activeFilter == MemoryLayer.WORKING) { activeFilter = MemoryLayer.WORKING }
             }
 
             // Interactive 3D Brain Canvas
@@ -610,6 +639,31 @@ fun NeuralBrain3DScreen(
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (!node.id.startsWith("train_")) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Text(
+                                    text = "Forget",
+                                    color = Color(0xFFF87171),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0x22EF4444))
+                                        .border(0.75.dp, Color(0x66EF4444), RoundedCornerShape(50))
+                                        .clickable {
+                                            vault.forgetMatching(node.content.take(36))
+                                            selectedNode = null
+                                            refreshTick++
+                                            saveFeedback = "Memory forgotten"
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -810,6 +864,38 @@ fun NeuralBrain3DScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FilterChipPill(
+    text: String,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) color.copy(alpha = 0.24f) else Color(0xCC0A0F1D))
+            .border(0.75.dp, color.copy(alpha = if (selected) 0.85f else 0.30f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = text,
+            color = if (selected) Color.White else BrainText,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+        )
     }
 }
 
