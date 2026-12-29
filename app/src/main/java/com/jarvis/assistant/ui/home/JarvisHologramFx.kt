@@ -62,6 +62,44 @@ object JarvisMotionTokens {
 }
 
 /**
+ * Adaptive rendering quality tier to guarantee 60fps across flagship and battery-saver devices.
+ */
+enum class VisualQualityTier(
+    val particleCount: Int,
+    val enableAgslShader: Boolean,
+    val enableWaveformBars: Boolean
+) {
+    HIGH(particleCount = 24, enableAgslShader = true, enableWaveformBars = true),
+    BALANCED(particleCount = 14, enableAgslShader = true, enableWaveformBars = true),
+    LOW_BATTERY(particleCount = 0, enableAgslShader = false, enableWaveformBars = false)
+}
+
+@Composable
+fun rememberVisualQualityTier(reducedMotion: Boolean): VisualQualityTier {
+    val context = LocalContext.current
+    return remember(context, reducedMotion) {
+        if (reducedMotion) return@remember VisualQualityTier.LOW_BATTERY
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        when {
+            pm?.isPowerSaveMode == true -> VisualQualityTier.LOW_BATTERY
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> VisualQualityTier.HIGH
+            else -> VisualQualityTier.BALANCED
+        }
+    }
+}
+
+/**
+ * Automatic circadian night luminance multiplier (softens neon glow late at night: 22:00–06:00).
+ */
+@Composable
+fun rememberCircadianGlowScale(): Float {
+    return remember {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour >= 22 || hour < 6) 0.72f else 1.0f
+    }
+}
+
+/**
  * Respects OS accessibility reduced-motion settings (ANIMATOR_DURATION_SCALE == 0).
  */
 @Composable

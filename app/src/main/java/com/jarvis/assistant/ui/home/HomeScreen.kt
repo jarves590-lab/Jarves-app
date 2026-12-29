@@ -159,7 +159,21 @@ fun HomeScreen(
             }
         }.getOrDefault("BASE OK")
     }
-    val particles = remember { generateHoloParticles(24) }
+    val qualityTier = rememberVisualQualityTier(reducedMotion)
+    val circadianGlow = rememberCircadianGlowScale()
+    val particles = remember(qualityTier) { generateHoloParticles(qualityTier.particleCount) }
+
+    // Fast-attack / soft-decay smoothed audio reactivity for syllable-accurate waveform halo
+    var smoothedAudio by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(audioLevel, reducedMotion) {
+        if (reducedMotion) {
+            smoothedAudio = 0f
+            return@LaunchedEffect
+        }
+        val target = audioLevel.coerceIn(0f, 1f)
+        val factor = if (target > smoothedAudio) 0.58f else 0.18f
+        smoothedAudio += (target - smoothedAudio) * factor
+    }
 
     // Monotonic clock (seconds) driving 60fps+ shader uniforms, packets, sparks & particles
     var animTimeSec by remember { mutableFloatStateOf(0f) }
@@ -646,16 +660,53 @@ fun HomeScreen(
                                 val innerRadius = size.minDimension * 0.41f
                                 val center = Offset(size.width / 2f, size.height / 2f)
 
-                                // Voice-reactive concentric ripples during LISTENING / SPEAKING
-                                if (jarvisState is JarvisState.Listening || jarvisState is JarvisState.Speaking) {
-                                    val amp = audioLevel.coerceIn(0.08f, 1f)
+                                // Voice-reactive concentric ripples + 24 radial waveform bars during LISTENING / SPEAKING
+                                if ((jarvisState is JarvisState.Listening || jarvisState is JarvisState.Speaking) &&
+                                    qualityTier.enableWaveformBars
+                                ) {
+                                    val amp = smoothedAudio.coerceIn(0.08f, 1f)
                                     val ripple1 = (animTimeSec * 0.9f) % 1f
                                     drawCircle(
-                                        color = personaAccent.copy(alpha = (1f - ripple1) * (0.35f + amp * 0.35f)),
+                                        color = personaAccent.copy(alpha = (1f - ripple1) * (0.35f + amp * 0.35f) * circadianGlow),
                                         radius = size.minDimension * (0.32f + ripple1 * (0.18f + amp * 0.08f)),
                                         center = center,
                                         style = Stroke(width = 1.4.dp.toPx())
                                     )
+                                    val barCount = 24
+                                    val baseR = size.minDimension * 0.43f
+                                    for (b in 0 until barCount) {
+                                        val angleDeg = b * (360f / barCount) + ringRotation * 0.25f
+                                        val rad = (angleDeg * PI / 180.0).toFloat()
+                                        val harmonic = 0.45f + 0.55f * sin(animTimeSec * 7.5f + b * 0.9f)
+                                        val barLen = (3.5f + amp * 13f * harmonic).dp.toPx()
+                                        val sx = center.x + cos(rad) * baseR
+                                        val sy = center.y + sin(rad) * baseR
+                                        val ex = center.x + cos(rad) * (baseR + barLen)
+                                        val ey = center.y + sin(rad) * (baseR + barLen)
+                                        drawLine(
+                                            color = (if (b % 2 == 0) personaAccent else personaSecondary)
+                                                .copy(alpha = (0.48f + amp * 0.45f) * circadianGlow),
+                                            start = Offset(sx, sy),
+                                            end = Offset(ex, ey),
+                                            strokeWidth = 2.dp.toPx(),
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                }
+
+                                // Graceful amber dotted orbit ring on OFFLINE / RECONNECTING error states
+                                if (!transientError.isNullOrBlank()) {
+                                    rotate(degrees = ringRotation * 1.4f, pivot = center) {
+                                        val r = size.minDimension * 0.495f
+                                        for (d in 0 until 12) {
+                                            val rad = (d * 30.0 * PI / 180.0).toFloat()
+                                            drawCircle(
+                                                color = HologramPalette.ExecutingAmber.copy(alpha = 0.72f),
+                                                radius = 1.8.dp.toPx(),
+                                                center = Offset(center.x + cos(rad) * r, center.y + sin(rad) * r)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 rotate(degrees = ringRotation, pivot = center) {
@@ -733,7 +784,7 @@ fun HomeScreen(
                                     .scale(avatarScale)
                                     .clip(CircleShape)
                                     .graphicsLayer {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        if (qualityTier.enableAgslShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             renderEffect = HologramShader
                                                 .buildRenderEffect(
                                                     widthPx = size.width,
