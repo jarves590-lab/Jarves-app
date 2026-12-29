@@ -377,32 +377,70 @@ private fun BrowserCardShell(
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 16.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(HologramPalette.MemorySapphire.copy(alpha = 0.14f))
-                            .border(0.75.dp, HologramPalette.MemorySapphire.copy(alpha = 0.5f), CircleShape),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("◎", color = HologramPalette.SoulCyan, fontSize = 16.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(HologramPalette.MemorySapphire.copy(alpha = 0.16f))
+                                .border(0.75.dp, HologramPalette.SoulCyan.copy(alpha = 0.58f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("◎", color = HologramPalette.SoulCyan, fontSize = 14.sp)
+                        }
+                        Column {
+                            Text(
+                                text = "Live Workspace Browser",
+                                color = HologramPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Watch JARVIS browse or tap a shortcut",
+                                color = HologramPalette.TextMuted,
+                                fontSize = 9.5.sp
+                            )
+                        }
                     }
-                    Text(
-                        text = "Internal Browser Ready",
-                        color = HologramPalette.TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Waiting for command • tap to preview google.com",
-                        color = HologramPalette.TextMuted,
-                        fontSize = 10.sp,
-                        modifier = Modifier.clickable { controller.navigate("https://www.google.com") }
-                    )
+
+                    // Sleek 1-tap quick-launch HUD chips so the card looks alive & useful immediately
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        val quickSites = listOf(
+                            Triple("Google", "https://www.google.com", HologramPalette.MemorySapphire),
+                            Triple("YouTube", "https://m.youtube.com", Color(0xFFEF4444)),
+                            Triple("News", "https://news.google.com", HologramPalette.SkillsEmerald),
+                            Triple("GitHub", "https://github.com", HologramPalette.SoulViolet)
+                        )
+                        quickSites.forEach { (label, url, accent) ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(accent.copy(alpha = 0.14f))
+                                    .border(0.75.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(50))
+                                    .clickable { controller.navigate(url, "Opening $label...") }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = HologramPalette.TextPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 // Hardened real Android WebView
